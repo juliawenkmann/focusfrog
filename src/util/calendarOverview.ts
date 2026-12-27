@@ -497,8 +497,7 @@ export function pickKeyDates(dates: KeyDate[], room: number): { shown: KeyDate[]
     dates
       .map((date, index) => ({ date, index }))
       .sort(
-        (a, b) =>
-          rank(a.date) - rank(b.date) || lasts(b.date) - lasts(a.date) || a.index - b.index
+        (a, b) => rank(a.date) - rank(b.date) || lasts(b.date) - lasts(a.date) || a.index - b.index
       )
       .slice(0, Math.max(0, room))
       .map(each => each.date.key)
