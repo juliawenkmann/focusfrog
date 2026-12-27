@@ -84,6 +84,7 @@ import {
   monthKeyDates,
   monthWeeks,
   OverviewDay,
+  pickKeyDates,
 } from '~/util/calendarOverview';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
@@ -143,7 +144,7 @@ export default {
           });
         });
         const minutes = cells.reduce((total, cell) => total + (cell.inMonth ? cell.minutes : 0), 0);
-        const dates = events ? monthKeyDates(first, this.days) : [];
+        const dates = pickKeyDates(events ? monthKeyDates(first, this.days) : [], MAX_DATES);
         return {
           date: first,
           name: value.format('MMMM'),
@@ -151,8 +152,8 @@ export default {
           isCurrent: first.slice(0, 7) === this.today.slice(0, 7),
           sum: minutes > 0 ? durationLabel(Math.round(minutes / 60) * 60 || minutes) : '',
           cells,
-          dates: dates.slice(0, MAX_DATES).map(date => ({ ...date, days: keyDateDays(date) })),
-          moreDates: Math.max(0, dates.length - MAX_DATES),
+          dates: dates.shown.map(date => ({ ...date, days: keyDateDays(date) })),
+          moreDates: dates.more,
         };
       });
     },

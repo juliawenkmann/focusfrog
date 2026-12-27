@@ -432,10 +432,12 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
   dates.forEach(date => {
     const each = days[date];
     if (!each) return;
+    const weekend = day(date).isoWeekday() >= 6;
     each.items.forEach(item => {
       if (item.kind !== 'calendar' || !item.allDay) return;
-      // A calendar of public holidays names the Feiertag again: once is enough.
-      if (item.spanDays === 1 && sameName(item.title, each.feiertag)) return;
+      // A calendar of public holidays names the Feiertag again: once is enough. (On a
+      // weekend the Feiertag is not listed itself, so the entry stays.)
+      if (item.spanDays === 1 && !weekend && sameName(item.title, each.feiertag)) return;
       const known = events.get(item.ref);
       if (known) known.to = date;
       else {
@@ -449,7 +451,6 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
         });
       }
     });
-    const weekend = day(date).isoWeekday() >= 6;
     if (each.feiertag && !weekend) {
       others.push({
         key: `feiertag:${date}`,
@@ -482,6 +483,27 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
     (a, b) =>
       a.from.localeCompare(b.from) || b.to.localeCompare(a.to) || a.title.localeCompare(b.title)
   );
+}
+
+// The dates a month names when it has more than there is room for: holidays first, then
+// what lasts longest (a trip), then Feiertage, then single days. They are named in the
+// order of the calendar; `more` is how many were left out.
+export function pickKeyDates(dates: KeyDate[], room: number): { shown: KeyDate[]; more: number } {
+  if (dates.length <= room) return { shown: dates, more: 0 };
+  const lasts = (date: KeyDate) => day(date.to).diff(day(date.from), 'days') + 1;
+  const rank = (date: KeyDate) =>
+    date.kind === 'holiday' ? 0 : lasts(date) > 1 ? 1 : date.kind === 'feiertag' ? 2 : 3;
+  const picked = new Set(
+    dates
+      .map((date, index) => ({ date, index }))
+      .sort(
+        (a, b) =>
+          rank(a.date) - rank(b.date) || lasts(b.date) - lasts(a.date) || a.index - b.index
+      )
+      .slice(0, Math.max(0, room))
+      .map(each => each.date.key)
+  );
+  return { shown: dates.filter(date => picked.has(date.key)), more: dates.length - picked.size };
 }
 
 // "3–14", "25": the days of a key date.

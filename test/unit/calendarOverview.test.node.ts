@@ -20,6 +20,7 @@ import {
   OverviewSources,
   overviewStats,
   overviewTitle,
+  pickKeyDates,
   rangeHolds,
   readableBlocks,
   shiftAnchor,
@@ -397,6 +398,49 @@ describe('planning the year', () => {
       to: '2026-12-31',
       color: '#22c55e',
     });
+  });
+});
+
+describe('a month with more dates than it has room for', () => {
+  const year2027 = overviewDates('year', '2027-12-01');
+  const days = overviewDays(
+    year2027,
+    sources({
+      entries: [
+        entry('1. Advent', '2027-11-28', '2027-11-29', { allDay: true }),
+        entry('Nikolaus', '2027-12-06', '2027-12-07', { allDay: true }),
+        entry('Anna', '2027-12-08', '2027-12-09', { allDay: true }),
+        entry('Trip', '2027-12-10', '2027-12-13', { allDay: true }),
+        entry('Heiligabend', '2027-12-24', '2027-12-25', { allDay: true }),
+        // Christmas 2027 is on a weekend: no Feiertag line, so the calendar's entry stays.
+        entry('1. Weihnachtstag', '2027-12-25', '2027-12-26', { allDay: true }),
+        entry('Silvester', '2027-12-31', '2028-01-01', { allDay: true }),
+      ],
+      holidays: new Set(['2027-12-27', '2027-12-28', '2027-12-29']),
+    })
+  );
+  const december = monthKeyDates('2027-12-01', days);
+  const named = (dates: { from: string; to: string; title: string }[]) =>
+    dates.map(date => `${keyDateDays(date)} ${date.title}`);
+
+  test('a Feiertag on a weekend is still named by the calendar that has it', () => {
+    expect(named(december)).toEqual([
+      '6 Nikolaus',
+      '8 Anna',
+      '10–12 Trip',
+      '24 Heiligabend',
+      '25 1. Weihnachtstag',
+      '27–29 Holiday (3 days)',
+      '31 Silvester',
+    ]);
+  });
+
+  test('holidays and the longest stay, the rest by the calendar; in the order of the days', () => {
+    const { shown, more } = pickKeyDates(december, 4);
+    expect(named(shown)).toEqual(['6 Nikolaus', '8 Anna', '10–12 Trip', '27–29 Holiday (3 days)']);
+    expect(more).toBe(3);
+    expect(pickKeyDates(december, 7)).toEqual({ shown: december, more: 0 });
+    expect(named(pickKeyDates(december, 1).shown)).toEqual(['27–29 Holiday (3 days)']);
   });
 });
 
