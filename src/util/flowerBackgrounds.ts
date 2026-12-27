@@ -146,7 +146,7 @@ export function flowerBackground(id: unknown): FlowerBackground {
   return FLOWER_BACKGROUNDS.find(background => background.id === id) || FLOWER_BACKGROUNDS[0];
 }
 
-// Pictures the owner uploads (the lock button's panel) live in the owner's cloud, under ids
+// Pictures the owner uploads (the profile panel) live in the owner's cloud, under ids
 // like background-<uuid>. They are kept as chosen even before the cloud has answered.
 const UPLOADED_ID = /^background-[0-9a-f-]{36}$/;
 
@@ -163,7 +163,7 @@ export function normalizeFlowerBackground(id: unknown): string {
   return flowerBackground(id).id;
 }
 
-// Built-in pictures the owner removed in the lock button's panel. They stay in the app (and can
+// Built-in pictures the owner removed in the profile panel. They stay in the app (and can
 // be brought back there), but are no longer listed or picked by the flower buttons.
 export function normalizeHiddenBackgrounds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

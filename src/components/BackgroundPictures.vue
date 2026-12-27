@@ -114,7 +114,7 @@ const BUILT_IN = FLOWER_BACKGROUNDS.map(background => ({
   name: background.id.charAt(0).toUpperCase() + background.id.slice(1).replace(/-/g, ' '),
 }));
 
-// In the lock button's panel: every background picture to pick from and remove. The owner's
+// In the profile panel: every background picture to pick from and remove. The owner's
 // own ones are deleted from the cloud; built-in ones only leave the list and can come back.
 export default {
   name: 'BackgroundPictures',

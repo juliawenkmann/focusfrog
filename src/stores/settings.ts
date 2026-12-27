@@ -106,7 +106,7 @@ interface State {
   focusFrogTheme: FocusFrogTheme;
   // Which picture the flower theme shows (see util/flowerBackgrounds).
   focusFrogFlowerBackground: string;
-  // Built-in pictures removed in the lock button's panel (see util/flowerBackgrounds).
+  // Built-in pictures removed in the profile panel (see util/flowerBackgrounds).
   focusFrogHiddenBackgrounds: string[];
   // Holidays added or excluded by hand (see util/timeOff).
   holidayData: HolidayChoices;

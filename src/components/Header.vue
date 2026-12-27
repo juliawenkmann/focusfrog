@@ -8,7 +8,8 @@ div.app-header(:class="{'fixed-top-padding': fixedTopMenu}")
         span.brand-name FocusFrog
         span.brand-tagline eat the frog first
 
-    //- Sync and theme stay in the bar on every screen size (not behind the menu button).
+    //- The profile (sync, pictures, settings) and the styles stay in the bar on every screen
+    //- size (not behind the menu button).
     div.app-header-tools
       cloud-account
       b-button-group.app-theme-toggle(size="sm" aria-label="FocusFrog theme")
@@ -66,12 +67,6 @@ div.app-header(:class="{'fixed-top-padding': fixedTopMenu}")
             icon(name="images")
             | Vision
 
-      b-navbar-nav.ml-auto(v-if="!isCloudBuild")
-        b-nav-item(to="/settings")
-          div.px-2.px-lg-1
-            icon(name="cog")
-            | Settings
-
   //- On phones the pages sit in a tab bar at the bottom, within thumb reach.
   nav.app-tabbar(v-if="isCloudBuild" aria-label="FocusFrog pages")
     router-link.app-tabbar-item(v-for="tab in tabs" :key="tab.to" :to="tab.to")
@@ -88,7 +83,6 @@ div.app-header(:class="{'fixed-top-padding': fixedTopMenu}")
 <script lang="ts">
 // only import the icons you use to reduce bundle size
 import 'vue-awesome/icons/clock';
-import 'vue-awesome/icons/cog';
 import 'vue-awesome/icons/calendar-alt';
 import 'vue-awesome/icons/calendar-week';
 import 'vue-awesome/icons/tasks';
@@ -185,7 +179,7 @@ export default {
       const nextTheme = normalizeFocusFrogTheme(theme);
       this.applyFocusFrogTheme(nextTheme);
       // Every click on a flower button (light or black) brings a new background, also one of
-      // the owner's own pictures, never one removed (BackgroundPictures in the lock's panel).
+      // the owner's own pictures, never one removed (BackgroundPictures in the profile panel).
       if (showsFlowerPictures(nextTheme)) {
         const background = nextFlowerBackground(
           this.focusFrogFlowerBackground,
@@ -306,7 +300,7 @@ export default {
   }
 }
 
-// Seven pages in the bar: a little closer together where the window is only just wide
+// The pages in the bar: a little closer together where the window is only just wide
 // enough, so each keeps its icon and name on one line.
 @media (min-width: 992px) and (max-width: 1199.98px) {
   .nav-item {
@@ -501,7 +495,7 @@ export default {
   }
 }
 
-// See "Seven pages in the bar" above: the links themselves, also a little closer.
+// See "The pages in the bar" above: the links themselves, also a little closer.
 @media (min-width: 992px) and (max-width: 1199.98px) {
   .aw-navbar .navbar-nav .nav-item .nav-link {
     padding-right: 0.3rem;

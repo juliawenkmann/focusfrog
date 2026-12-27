@@ -1,4 +1,4 @@
-// Background pictures the owner adds in the lock button's panel, for the flower styles. They
+// Background pictures the owner adds in the profile panel, for the flower styles. They
 // live only in the owner's cloud (users/{uid}/visionImages, ids background-<uuid>, the same
 // document shape as the vision board photos), at most 2048 px on the long side: never in the
 // app's files, on the hosted site or on GitHub. Each is frosted and dimmed by its own average

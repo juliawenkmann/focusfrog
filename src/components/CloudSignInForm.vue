@@ -37,7 +37,7 @@ import { useCloudStore } from '~/stores/cloud';
 
 type Action = 'signIn' | 'createAccount' | 'reset';
 
-// Email and password sign-in, shared by the lock panel and the phone's start screen.
+// Email and password sign-in, shared by the profile panel and the phone's start screen.
 export default {
   name: 'CloudSignInForm',
   data() {

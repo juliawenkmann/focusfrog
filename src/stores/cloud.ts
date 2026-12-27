@@ -29,7 +29,7 @@ const LABELS: Record<CloudStatus, string> = {
   error: 'Cloud problem',
 };
 
-// The cloud sign-in state for the interface (lock button, sign-in screen on the phone).
+// The cloud sign-in state for the interface (profile button, sign-in screen on the phone).
 export const useCloudStore = defineStore('cloud', {
   state: (): CloudSnapshot => ({ ...cloudState() }),
   getters: {
