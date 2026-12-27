@@ -30,6 +30,14 @@ describe('router', () => {
     expect(visionBoardRoute.meta).toEqual({ fullContainer: true });
   });
 
+  test('includes the full-width calendar route', () => {
+    const calendarRoute = router.options.routes.find(route => route.path === '/calendar');
+
+    expect(calendarRoute).toBeTruthy();
+    expect(typeof calendarRoute.component).toBe('function');
+    expect(calendarRoute.meta).toEqual({ fullContainer: true });
+  });
+
   test('redirects the removed timeline page to time blocking', () => {
     const timelineRoute = router.options.routes.find(route => route.path === '/timeline');
 

@@ -14,6 +14,7 @@ const QueryExplorer = () => import('./views/QueryExplorer.vue');
 const Todos = () => import('./views/Todos.vue');
 const VisionBoard = () => import('./views/VisionBoard.vue');
 const TimeBlocking = () => import('./views/TimeBlocking.vue');
+const Calendar = () => import('./views/Calendar.vue');
 const Trends = () => import('./views/Trends.vue');
 const Widget = () => import('./views/Widget.vue');
 const Settings = () => import('./views/settings/Settings.vue');
@@ -69,6 +70,8 @@ const macRoutes = [
   { path: '/todos', component: Todos },
   { path: '/vision-board', component: VisionBoard, meta: { fullContainer: true } },
   { path: '/time-blocking', component: TimeBlocking, meta: { fullContainer: true } },
+  // The year, a month or a week at a glance (read only; planning is Time Blocking).
+  { path: '/calendar', component: Calendar, meta: { fullContainer: true } },
   { path: '/trends', component: Trends, meta: { fullContainer: true } },
   { path: '/trends/:host', component: Trends, meta: { fullContainer: true } },
   { path: '/widget', component: Widget, meta: { fullContainer: true, chromeless: true } },
@@ -112,6 +115,11 @@ const cloudRoutes = [
     path: '/time-blocking',
     component: TimeBlocking,
     meta: { fullContainer: true, tab: { icon: 'calendar-week', label: 'Plan' } },
+  },
+  {
+    path: '/calendar',
+    component: Calendar,
+    meta: { fullContainer: true, tab: { icon: 'calendar-alt', label: 'Calendar' } },
   },
   { path: '/pomodoro', component: Stopwatch, meta: { tab: { icon: 'clock', label: 'Pomodoro' } } },
   { path: '/stopwatch', redirect: '/pomodoro' },

@@ -8,6 +8,7 @@ div
         option(value="/home") Hours
         option(:value="'/activity/' + hostname + '/view/'" v-for="hostname in hostnames") Activity ({{hostname}})
         option(value="/time-blocking") Time Blocking
+        option(value="/calendar") Calendar
         option(value="/todos") Todos
       span(v-else)
         .aw-loading Loading...

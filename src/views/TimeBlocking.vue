@@ -1091,6 +1091,9 @@ export default {
     this.$nextTick(() => {
       this.fitToWindow();
       this.scrollToIndex(this.firstIndex);
+      // A day picked on the Calendar page (#/time-blocking?date=2026-12-25) opens here.
+      const linkedDate = this.$route?.query.date;
+      if (isValidDate(linkedDate)) this.focusOn(linkedDate);
       this.scrollToWorkingHours();
     });
   },

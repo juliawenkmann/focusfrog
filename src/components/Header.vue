@@ -48,6 +48,11 @@ div.app-header(:class="{'fixed-top-padding': fixedTopMenu}")
             icon(name="calendar-week")
             | Time Blocking
 
+        b-nav-item(to="/calendar")
+          div.px-2.px-lg-1
+            icon(name="calendar-alt")
+            | Calendar
+
         b-nav-item(to="/pomodoro")
           div.px-2.px-lg-1
             icon(name="clock")
@@ -84,6 +89,7 @@ div.app-header(:class="{'fixed-top-padding': fixedTopMenu}")
 // only import the icons you use to reduce bundle size
 import 'vue-awesome/icons/clock';
 import 'vue-awesome/icons/cog';
+import 'vue-awesome/icons/calendar-alt';
 import 'vue-awesome/icons/calendar-week';
 import 'vue-awesome/icons/tasks';
 import 'vue-awesome/icons/images';
@@ -300,6 +306,20 @@ export default {
   }
 }
 
+// Seven pages in the bar: a little closer together where the window is only just wide
+// enough, so each keeps its icon and name on one line.
+@media (min-width: 992px) and (max-width: 1199.98px) {
+  .nav-item {
+    margin-right: 0.05em;
+    margin-left: 0.05em;
+  }
+
+  .nav-item .px-lg-1 {
+    padding-right: 0 !important;
+    padding-left: 0 !important;
+  }
+}
+
 .app-theme-toggle {
   align-items: center;
 }
@@ -436,8 +456,9 @@ export default {
     display: grid;
     grid-auto-columns: 1fr;
     grid-auto-flow: column;
-    gap: 0.25rem;
-    padding: 0.4rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom));
+    // Six tabs: close together, so the longest name (Pomodoro) keeps its room.
+    gap: 0.1rem;
+    padding: 0.4rem 0.3rem calc(0.4rem + env(safe-area-inset-bottom));
     border-top: 1px solid rgba(15, 23, 42, 0.1);
     background: rgba(255, 255, 255, 0.82);
     box-shadow: 0 -10px 30px rgba(15, 23, 42, 0.1);
@@ -451,10 +472,11 @@ export default {
   align-items: center;
   justify-content: center;
   gap: 0.2rem;
+  min-width: 0;
   min-height: 3.2rem;
   border-radius: 14px;
   color: #334155 !important;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 750;
   text-decoration: none !important;
 }
@@ -476,6 +498,14 @@ export default {
 .nav-item {
   .nav-link {
     color: #555 !important;
+  }
+}
+
+// See "Seven pages in the bar" above: the links themselves, also a little closer.
+@media (min-width: 992px) and (max-width: 1199.98px) {
+  .aw-navbar .navbar-nav .nav-item .nav-link {
+    padding-right: 0.3rem;
+    padding-left: 0.3rem;
   }
 }
 
