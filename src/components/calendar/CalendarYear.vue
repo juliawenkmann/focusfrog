@@ -1,18 +1,24 @@
 <template lang="pug">
-//- The whole year: twelve small months, each day shaded by how full it is.
-div.ovy
+//- The whole year: twelve small months. Each day takes the colour of what is on it (an
+//- all-day calendar entry, a day off), or is shaded by the time planned or worked.
+div.ovy(:style="{ '--date-lines': dateLines }")
   div.ovy-bar
     div.ovy-legend(aria-hidden="true")
-      span.ovy-legend-text Less
-      span.ovy-swatch(v-for="level in 5" :key="level" :class="'ovy-heat-' + shade + '-' + (level - 1)")
-      span.ovy-legend-text More
+      template(v-if="shade === 'events'")
+        span.ovy-key.ovy-key--first
+          span.ovy-key-event
+          span.ovy-legend-text All-day entry, in its calendar’s colour
+      template(v-else)
+        span.ovy-legend-text Less
+        span.ovy-swatch(v-for="level in 5" :key="level" :class="'ovy-heat-' + shade + '-' + (level - 1)")
+        span.ovy-legend-text More
       span.ovy-key
         span.ovy-key-off
         span.ovy-legend-text Day off
       span.ovy-key
         span.ovy-key-dot
         span.ovy-legend-text Todo due
-    b-button-group(size="sm" aria-label="Shade the days by")
+    b-button-group(size="sm" aria-label="Colour the days by")
       b-button(
         v-for="option in shadeOptions"
         :key="option.value"
@@ -39,6 +45,7 @@ div.ovy
             :key="cell.date"
             type="button"
             :class="cell.classes"
+            :style="cell.style"
             :title="cell.title"
             :aria-label="cell.title"
             :aria-current="cell.isToday ? 'date' : null"
@@ -49,14 +56,39 @@ div.ovy
             span.ovy-day-number {{ cell.number }}
             span.ovy-day-dot(v-if="cell.todos > 0" aria-hidden="true")
           span.ovy-gap(v-else :key="month.date + cell.date" aria-hidden="true")
+      //- The dates of the month worth knowing: trips, birthdays, Feiertage, holidays.
+      ul.ovy-dates(v-if="shade === 'events'" :class="{ 'ovy-dates--none': month.dates.length === 0 }")
+        li(v-for="date in month.dates" :key="date.key")
+          button.ovy-date(
+            type="button"
+            :class="'ovy-date--' + date.kind"
+            :style="date.color ? { '--date-color': date.color } : null"
+            :title="date.days + ' ' + month.name + ': ' + date.title"
+            @click="$emit('select', date.from)"
+          )
+            span.ovy-date-days {{ date.days }}
+            span.ovy-date-title {{ date.title }}
+        li(v-if="month.moreDates > 0")
+          button.ovy-date.ovy-date--more(type="button" @click="$emit('open-month', month.date)")
+            | +{{ month.moreDates }} more
 </template>
 
 <script lang="ts">
 import moment from 'moment';
 import type { PropType } from 'vue';
-import { durationLabel, heatLevel, monthWeeks, OverviewDay } from '~/util/calendarOverview';
+import {
+  dayEvent,
+  durationLabel,
+  heatLevel,
+  keyDateDays,
+  monthKeyDates,
+  monthWeeks,
+  OverviewDay,
+} from '~/util/calendarOverview';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
+// A month names this many dates, then says how many more there are.
+const MAX_DATES = 4;
 
 export default {
   name: 'CalendarYear',
@@ -66,7 +98,7 @@ export default {
     days: { type: Object as PropType<Record<string, OverviewDay>>, required: true },
     // Minutes worked per day.
     worked: { type: Object as PropType<Record<string, number>>, required: true },
-    shade: { type: String as PropType<'plans' | 'hours'>, required: true },
+    shade: { type: String as PropType<'events' | 'plans' | 'hours'>, required: true },
     selected: { type: String, required: true },
     today: { type: String, required: true },
   },
@@ -74,19 +106,44 @@ export default {
     return {
       weekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
       shadeOptions: [
+        {
+          value: 'events',
+          text: 'Events',
+          title: 'Colour each day by its all-day entries: trips, birthdays, days off',
+        },
         { value: 'plans', text: 'Plans', title: 'Shade each day by the time blocked on it' },
         { value: 'hours', text: 'Hours', title: 'Shade each day by the hours worked on it' },
       ],
     };
   },
   computed: {
+    // The longest list of dates under a month: every month keeps that much room, so the
+    // days are the same size in all twelve.
+    dateLines(): number {
+      return Math.max(
+        0,
+        ...this.cards.map(month => month.dates.length + (month.moreDates > 0 ? 1 : 0))
+      );
+    },
     cards() {
+      const events = this.shade === 'events';
       return (this.months as string[]).map(first => {
         const value = moment(first, DATE_FORMAT);
         const cells = monthWeeks(first)
           .flatMap(week => week.days)
           .map(cell => (cell.inMonth ? this.cell(cell.date) : { date: cell.date, inMonth: false }));
+        // An entry over several days reads as one band: its days join up within a week.
+        cells.forEach((cell, index) => {
+          if (!cell.inMonth || !cell.event) return;
+          const same = (other, inRow: boolean) =>
+            inRow && other && other.inMonth && other.event === cell.event;
+          cell.classes.push({
+            'ovy-day--join-left': same(cells[index - 1], index % 7 !== 0),
+            'ovy-day--join-right': same(cells[index + 1], index % 7 !== 6),
+          });
+        });
         const minutes = cells.reduce((total, cell) => total + (cell.inMonth ? cell.minutes : 0), 0);
+        const dates = events ? monthKeyDates(first, this.days) : [];
         return {
           date: first,
           name: value.format('MMMM'),
@@ -94,6 +151,8 @@ export default {
           isCurrent: first.slice(0, 7) === this.today.slice(0, 7),
           sum: minutes > 0 ? durationLabel(Math.round(minutes / 60) * 60 || minutes) : '',
           cells,
+          dates: dates.slice(0, MAX_DATES).map(date => ({ ...date, days: keyDateDays(date) })),
+          moreDates: Math.max(0, dates.length - MAX_DATES),
         };
       });
     },
@@ -104,16 +163,22 @@ export default {
       const value = moment(date, DATE_FORMAT);
       const planned = day ? day.plannedMinutes : 0;
       const worked = this.worked[date] || 0;
-      const minutes = this.shade === 'hours' ? worked : planned;
+      const events = this.shade === 'events';
+      const minutes = events ? 0 : this.shade === 'hours' ? worked : planned;
+      const event = events ? dayEvent(day) : null;
       const weekend = value.isoWeekday() >= 6;
       const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
       const todos = day ? day.items.filter(item => item.kind === 'todo').length : 0;
-      const entries = day ? day.items.length - todos : 0;
+      const allDay = day
+        ? day.items.filter(item => item.kind === 'calendar' && item.allDay).map(item => item.title)
+        : [];
+      const entries = day ? day.items.length - todos - allDay.length : 0;
       const isToday = date === this.today;
       const parts = [
         value.format('ddd, MMM D'),
         day && day.feiertag,
         day && day.holiday && 'Holiday',
+        ...allDay,
         planned > 0 && `${durationLabel(planned)} planned`,
         worked > 0 && `${durationLabel(worked)} worked`,
         entries > 0 && `${entries} ${entries === 1 ? 'entry' : 'entries'}`,
@@ -126,16 +191,20 @@ export default {
         minutes,
         todos,
         isToday,
+        // The entry that colours the day (its id), for joining its days up.
+        event: event ? event.ref : '',
+        style: event ? { '--event-color': event.color } : null,
         title: parts.filter(Boolean).join(' · '),
         classes: [
-          `ovy-heat-${this.shade}-${heatLevel(minutes)}`,
+          events ? 'ovy-heat-events-0' : `ovy-heat-${this.shade}-${heatLevel(minutes)}`,
           {
+            'ovy-day--event': Boolean(event),
             'ovy-day--today': isToday,
             'ovy-day--selected': date === this.selected,
             'ovy-day--off': off,
             'ovy-day--weekend': weekend,
           },
-        ],
+        ] as unknown[],
       };
     },
   },
@@ -315,7 +384,9 @@ export default {
   color: var(--ov-muted) !important;
 }
 
-// Shading: blue for plans, green (the colour of work) for hours.
+// Shading: blue for plans, green (the colour of work) for hours. Events take the colour of
+// the entry instead (below).
+.ovy-heat-events-0,
 .ovy-heat-plans-0,
 .ovy-heat-hours-0 {
   --heat: var(--ov-well);
@@ -350,14 +421,148 @@ export default {
   box-shadow: inset 0 0 0 1.5px var(--ov-off);
 }
 
+.ovy-day--off.ovy-heat-events-0,
 .ovy-day--off.ovy-heat-plans-0,
 .ovy-day--off.ovy-heat-hours-0 {
   --heat: var(--ov-off-soft);
 }
 
+.ovy-day--off.ovy-heat-events-0 .ovy-day-number,
 .ovy-day--off.ovy-heat-plans-0 .ovy-day-number,
 .ovy-day--off.ovy-heat-hours-0 .ovy-day-number {
   color: var(--ov-off) !important;
+}
+
+// An all-day entry: the day in its calendar's colour, softened so the number stays readable
+// in the light and the dark styles. Its days in one week join up into a band.
+.ovy-day.ovy-day--event {
+  --heat: color-mix(in srgb, var(--event-color) var(--ov-event-tint), var(--ov-tint-base));
+}
+
+.ovy-day.ovy-day--event .ovy-day-number {
+  color: var(--ov-ink) !important;
+  font-weight: 800;
+}
+
+.ovy-day--join-left {
+  margin-left: -3px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.ovy-day--join-right {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.ovy-key--first {
+  margin-left: 0;
+}
+
+.ovy-key-event {
+  width: 1.7rem;
+  height: 0.95rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ov-plan) var(--ov-event-tint), var(--ov-tint-base));
+}
+
+// The dates of a month worth knowing, under its days.
+.ovy-dates--none {
+  display: none;
+}
+
+.ovy-dates {
+  display: grid;
+  gap: 1px;
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0 0;
+  border-top: 1px solid var(--ov-line);
+  list-style: none;
+}
+
+.ovy-date {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.08rem 0.3rem;
+  border: 0;
+  border-left: 3px solid var(--date-color, var(--ov-off));
+  border-radius: 4px;
+  background: transparent;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ovy-date:hover,
+.ovy-date:focus-visible {
+  background: var(--ov-hover);
+}
+
+.ovy-date-days {
+  color: var(--ov-soft) !important;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.ovy-date-title {
+  overflow: hidden;
+  color: var(--ov-ink) !important;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ovy-date--holiday .ovy-date-title,
+.ovy-date--feiertag .ovy-date-title {
+  color: var(--ov-off) !important;
+}
+
+.ovy-date--more {
+  display: block;
+  border-left-color: transparent;
+  color: var(--ov-muted) !important;
+  font-weight: 750;
+}
+
+// Stretched to the window's edge (see .ov-layout--fit in views/Calendar.vue): the months
+// share the height, and their days grow with it.
+.ov-layout--fit .ovy {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.ov-layout--fit .ovy-grid {
+  grid-auto-rows: 1fr;
+}
+
+.ov-layout--fit .ovy-month {
+  display: flex;
+  flex-direction: column;
+}
+
+// Every month gets six weeks' room and the same room for its dates (--date-lines), so the
+// days are the same size in all twelve.
+.ov-layout--fit .ovy-days {
+  flex: 1 1 auto;
+  grid-template-rows: auto repeat(6, minmax(1.3rem, 1fr));
+}
+
+.ov-layout--fit .ovy-dates {
+  display: grid;
+  flex: 0 0 auto;
+  align-content: start;
+  min-height: calc(var(--date-lines) * 1.2rem + 0.95rem);
+}
+
+.ov-layout--fit .ovy-day {
+  aspect-ratio: auto;
+}
+
+.ov-layout--fit .ovy-day-number {
+  width: 1.35rem;
 }
 
 .ovy-day--today .ovy-day-number {

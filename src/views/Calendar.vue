@@ -35,7 +35,36 @@ div.ov-page(:class="'ov-page--' + mode")
       span.ov-stat-value {{ tile.value }}
       span.ov-stat-label {{ tile.label }}
 
-  div.ov-layout
+  //- What to show. A click hides or shows one; "only" shows it alone (only the birthdays).
+  div.ov-filters(role="group" aria-label="Show on the calendar")
+    span.ov-filter(
+      v-for="filter in filterChips"
+      :key="filter.key"
+      :class="{ 'ov-filter--off': filter.off }"
+      :style="{ '--filter-color': filter.color }"
+    )
+      button.ov-filter-toggle(
+        type="button"
+        :aria-pressed="filter.off ? 'false' : 'true'"
+        :title="(filter.off ? 'Show ' : 'Hide ') + filter.label + ' · ' + filter.hint"
+        @click="toggleFilter(filter.key)"
+      )
+        span.ov-filter-dot(aria-hidden="true")
+        span.ov-filter-label {{ filter.label }}
+      button.ov-filter-only(
+        type="button"
+        :title="filter.alone ? 'Show everything again' : 'Show only ' + filter.label"
+        :aria-label="filter.alone ? 'Show everything again' : 'Show only ' + filter.label"
+        @click="onlyFilter(filter.key)"
+      ) {{ filter.alone ? 'all' : 'only' }}
+    button.ov-filter-reset(v-if="hidden.length > 0" type="button" @click="showAll") Show all
+
+  //- On a wide window the calendar reaches down to the window's edge.
+  div.ov-layout(
+    ref="layout"
+    :class="{ 'ov-layout--fit': fitHeight > 0 }"
+    :style="fitHeight > 0 ? { minHeight: fitHeight + 'px' } : null"
+  )
     main.ov-main
       calendar-year(
         v-if="mode === 'year'"
@@ -76,9 +105,8 @@ div.ov-page(:class="'ov-page--' + mode")
         :loaded="loaded"
       )
 
-  p.ov-hint
+  p.ov-hint(ref="hint")
     | {{ hint }}
-    span.ov-hint-note(v-if="hiddenNote") {{ hiddenNote }}
     span.ov-hint-note(v-if="feedNote") {{ feedNote }}
     span.ov-hint-note(v-if="workedNote") {{ workedNote }}
 </template>
@@ -97,13 +125,18 @@ import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
 import type { TimeBlock } from '~/util/calendarBlocks';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
+  calendarFilter,
   durationLabel,
   isOverviewMode,
+  knownHidden,
   monthWeeks,
   MonthWeek,
+  onlyFilter,
   overviewDates,
   OverviewDay,
   overviewDays,
+  OverviewFilter,
+  overviewFilters,
   OverviewMode,
   overviewStats,
   OverviewStats,
@@ -111,6 +144,7 @@ import {
   rangeHolds,
   readableBlocks,
   shiftAnchor,
+  toggleFilter,
   weekLabel,
   weekNumbersLabel,
   workedMinutes,
@@ -134,15 +168,21 @@ import type { TodoProject } from '~/util/todoProjects';
 import { MANUAL_WORK_SERVER_KEY, normalizeManualWorkEntries } from '~/util/workDay';
 import type { ManualWorkEntry } from '~/util/workDay';
 
-type Shade = 'plans' | 'hours';
+// What the days of the year are coloured by.
+type Shade = 'events' | 'plans' | 'hours';
+const SHADES: Shade[] = ['events', 'plans', 'hours'];
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 const MODE_STORAGE_KEY = 'focusfrog.calendar.view';
 const SHADE_STORAGE_KEY = 'focusfrog.calendar.shade';
-// Kept by Time Blocking: its copy of the blocks, and what its sidebar hides.
+// What this page's filters hide (the keys of overviewFilters).
+const HIDDEN_STORAGE_KEY = 'focusfrog.calendar.hidden';
+// Kept by Time Blocking and only read here: its copy of the blocks, and the calendars its
+// sidebar hides (this page starts with the same ones hidden).
 const TIME_BLOCK_STORAGE_KEY = 'focusfrog.timeBlocks.v1';
-const HIDDEN_PROJECTS_STORAGE_KEY = 'focusfrog.timeBlocks.hiddenProjects';
 const HIDDEN_CALENDARS_STORAGE_KEY = 'focusfrog.timeBlocks.hiddenCalendars';
+// Below this the calendar is not stretched to the window's edge (the page scrolls).
+const MIN_FIT_HEIGHT = 380;
 // The Mac's calendar entries are asked for around the days in view, and again now and then.
 const FEED_MARGIN_DAYS = 45;
 const FEED_REFRESH_MS = 5 * 60 * 1000;
@@ -189,13 +229,24 @@ function initialMode(): OverviewMode {
   return isOverviewMode(saved) ? saved : 'month';
 }
 
+function initialShade(): Shade {
+  const saved = readPreference(SHADE_STORAGE_KEY) as Shade;
+  return SHADES.includes(saved) ? saved : 'events';
+}
+
+// The saved filters; the first time, the calendars Time Blocking hides.
+function initialHidden(): string[] {
+  if (readPreference(HIDDEN_STORAGE_KEY) !== null) return savedIds(HIDDEN_STORAGE_KEY);
+  return savedIds(HIDDEN_CALENDARS_STORAGE_KEY).map(calendarFilter);
+}
+
 export default {
   name: 'Calendar',
   components: { CalendarDayPanel, CalendarMonth, CalendarWeek, CalendarYear },
   data() {
     return {
       mode: initialMode() as OverviewMode,
-      shade: (readPreference(SHADE_STORAGE_KEY) === 'hours' ? 'hours' : 'plans') as Shade,
+      shade: initialShade(),
       // The day picked; the week, month or year in view is the one around it.
       selected: today(),
       todayKey: today(),
@@ -212,8 +263,10 @@ export default {
       feedRange: null as { from: string; to: string } | null,
       feedRequest: 0,
       feedTimer: 0,
-      hiddenProjects: savedIds(HIDDEN_PROJECTS_STORAGE_KEY),
-      hiddenCalendars: savedIds(HIDDEN_CALENDARS_STORAGE_KEY),
+      // What the filters hide.
+      hidden: initialHidden(),
+      // The height that brings the calendar down to the window's edge (0: not stretched).
+      fitHeight: 0,
       modeOptions: [
         { value: 'year', text: 'Year' },
         { value: 'month', text: 'Month' },
@@ -248,12 +301,26 @@ export default {
         projects: this.projects,
         entries: this.feed ? this.feed.events : [],
         calendars: this.feed ? this.feed.calendars : [],
-        hiddenProjects: this.hiddenProjects,
-        hiddenCalendars: this.hiddenCalendars,
+        hidden: this.hidden,
         holidays: new Set(
           (this.holidayList as HolidayDay[]).filter(each => each.counted).map(each => each.date)
         ),
       });
+    },
+    filters(): OverviewFilter[] {
+      return overviewFilters(this.feed ? this.feed.calendars : []);
+    },
+    // The switches: which are off, and which one is shown alone.
+    filterChips() {
+      const filters = this.filters as OverviewFilter[];
+      const hidden = this.hidden as string[];
+      return filters.map(filter => ({
+        ...filter,
+        off: hidden.includes(filter.key),
+        alone:
+          !hidden.includes(filter.key) &&
+          filters.every(other => other.key === filter.key || hidden.includes(other.key)),
+      }));
     },
     // Hours worked per day, counted as on the Hours page.
     worked(): Record<string, number> {
@@ -337,13 +404,6 @@ export default {
         this.mode === 'year' ? 'a month’s name to open it' : 'a week number to open that week';
       return `Click a day to see what is on it, ${zoom} · ${keys}`;
     },
-    hiddenNote(): string {
-      const count = this.hiddenProjects.length + this.hiddenCalendars.length;
-      if (count === 0) return '';
-      return `${count} ${
-        count === 1 ? 'project or calendar is' : 'projects or calendars are'
-      } hidden in Time Blocking, and here`;
-    },
     // Hours are known per day only since the Mac began to keep day sums: say so when the
     // view starts before that, or its total would look too small.
     workedNote(): string {
@@ -390,12 +450,20 @@ export default {
     }, 60 * 1000);
     window.addEventListener('focus', this.refresh);
     window.addEventListener('keydown', this.handleKeydown);
+    window.addEventListener('resize', this.fitToWindow);
+    this.$nextTick(() => this.fitToWindow());
+  },
+  // What is above the calendar can wrap onto more lines (the numbers, the filters): the
+  // room left for it is measured again. It only changes when that room did.
+  updated() {
+    this.fitToWindow();
   },
   beforeDestroy() {
     if (this.feedTimer) window.clearInterval(this.feedTimer);
     if (this.todayTimer) window.clearInterval(this.todayTimer);
     window.removeEventListener('focus', this.refresh);
     window.removeEventListener('keydown', this.handleKeydown);
+    window.removeEventListener('resize', this.fitToWindow);
   },
   methods: {
     async loadSources() {
@@ -434,13 +502,53 @@ export default {
       if (request !== this.feedRequest || !feed) return;
       this.feed = feed;
       this.feedRange = { from, to };
+      // A calendar that is gone from the Mac needs no hidden switch any more.
+      const known = knownHidden(this.hidden, this.filters, feed.status === 'granted');
+      if (known.length !== this.hidden.length) this.setHidden(known);
+      // The view may have moved on while this was asked for (a refresh for the month, then a
+      // switch to the year): what is in view now is asked for if this does not cover it.
+      void this.loadFeed();
     },
     refresh() {
       this.todayKey = today();
-      this.hiddenProjects = savedIds(HIDDEN_PROJECTS_STORAGE_KEY);
-      this.hiddenCalendars = savedIds(HIDDEN_CALENDARS_STORAGE_KEY);
       void this.loadSources();
       void this.loadFeed(true);
+    },
+    setHidden(hidden: string[]) {
+      this.hidden = hidden;
+      writePreference(HIDDEN_STORAGE_KEY, JSON.stringify(hidden));
+    },
+    toggleFilter(key: string) {
+      this.setHidden(toggleFilter(this.hidden, key));
+    },
+    onlyFilter(key: string) {
+      this.setHidden(onlyFilter(this.hidden, key, this.filters));
+    },
+    showAll() {
+      this.setHidden([]);
+    },
+    // The height that takes the calendar down to the window's edge: the window, less what is
+    // above the calendar and what the page keeps under it (the hint, paddings, margins).
+    fitToWindow() {
+      const layout = this.$refs.layout as HTMLElement | undefined;
+      let height = 0;
+      if (layout && !isNarrow()) {
+        const hint = this.$refs.hint as HTMLElement | undefined;
+        let below = hint
+          ? hint.offsetHeight + (parseFloat(getComputedStyle(hint).marginTop) || 0)
+          : 0;
+        for (let node = layout.parentElement; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          below +=
+            (parseFloat(style.paddingBottom) || 0) +
+            (parseFloat(style.borderBottomWidth) || 0) +
+            (parseFloat(style.marginBottom) || 0);
+        }
+        const layoutTop = layout.getBoundingClientRect().top + window.scrollY;
+        height = Math.floor(window.innerHeight - layoutTop - below);
+      }
+      const fitted = height >= MIN_FIT_HEIGHT ? height : 0;
+      if (fitted !== this.fitHeight) this.fitHeight = fitted;
     },
     select(date: string) {
       this.selected = date;
@@ -549,6 +657,8 @@ export default {
   // How much of its own colour a block, entry or todo gets, and on what.
   --ov-tint: 15%;
   --ov-tint-low: 7%;
+  // How much of its calendar's colour a day of the year takes from an all-day entry.
+  --ov-event-tint: 42%;
   --ov-tint-base: #ffffff;
 
   padding: 0.9rem 1.4rem 1rem;
@@ -606,6 +716,7 @@ html[data-dashboard-theme='contrast'] .ov-page {
   --ov-heat-ink-4: #0b1220;
   --ov-tint: 32%;
   --ov-tint-low: 18%;
+  --ov-event-tint: 55%;
   --ov-tint-base: #0f172a;
 }
 
@@ -714,11 +825,117 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
   font-weight: 700;
 }
 
+// The switches for what the calendar shows.
+.ov-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.85rem;
+}
+
+.ov-filter {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--filter-color) 45%, var(--ov-panel-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--filter-color) var(--ov-tint), var(--ov-tint-base));
+}
+
+.ov-filter-toggle,
+.ov-filter-only,
+.ov-filter-reset {
+  border: 0;
+  background: transparent;
+  font-size: 0.76rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.ov-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.24rem 0.3rem 0.24rem 0.6rem;
+}
+
+.ov-filter-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border: 2px solid var(--filter-color);
+  border-radius: 999px;
+  background: var(--filter-color);
+}
+
+.ov-filter-label {
+  color: var(--ov-ink) !important;
+}
+
+.ov-filter-only {
+  padding: 0.24rem 0.6rem 0.24rem 0.3rem;
+  color: var(--ov-muted) !important;
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.ov-filter-toggle:hover,
+.ov-filter-only:hover,
+.ov-filter-toggle:focus-visible,
+.ov-filter-only:focus-visible {
+  background: color-mix(in srgb, var(--filter-color) 22%, transparent);
+}
+
+.ov-filter-only:hover,
+.ov-filter-only:focus-visible {
+  color: var(--ov-ink) !important;
+}
+
+// Switched off: an empty dot, a faint name.
+.ov-filter--off {
+  border-color: var(--ov-panel-line);
+  background: transparent;
+}
+
+.ov-filter--off .ov-filter-dot {
+  border-color: var(--ov-faint);
+  background: transparent;
+}
+
+.ov-filter--off .ov-filter-label {
+  color: var(--ov-faint) !important;
+  text-decoration: line-through;
+}
+
+.ov-filter-reset {
+  padding: 0.24rem 0.5rem;
+  border-radius: 999px;
+  color: var(--ov-accent-ink) !important;
+}
+
+.ov-filter-reset:hover,
+.ov-filter-reset:focus-visible {
+  background: var(--ov-accent-soft);
+}
+
 .ov-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 19rem;
   gap: 1rem;
   align-items: start;
+}
+
+// Stretched to the window's edge: the calendar takes the height, the picked day stays
+// as tall as it is.
+.ov-layout--fit .ov-main {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-layout--fit .ov-main > * {
+  flex: 1 1 auto;
 }
 
 .ov-page--week .ov-layout {

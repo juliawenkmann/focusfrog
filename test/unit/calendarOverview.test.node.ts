@@ -3,17 +3,27 @@ import type { TimeBlock } from '../../src/util/calendarBlocks';
 import type { CalendarEntry } from '../../src/util/calendarEntries';
 import {
   durationLabel,
+  calendarFilter,
+  dayEvent,
+  FILTER_BLOCKS,
+  FILTER_DAYS_OFF,
+  FILTER_TODOS,
   heatLevel,
-  INBOX_KEY,
+  keyDateDays,
+  knownHidden,
+  monthKeyDates,
   monthWeeks,
+  onlyFilter,
   overviewDates,
   overviewDays,
+  overviewFilters,
   OverviewSources,
   overviewStats,
   overviewTitle,
   rangeHolds,
   readableBlocks,
   shiftAnchor,
+  toggleFilter,
   weekLabel,
   weekNumbersLabel,
   weekStart,
@@ -69,8 +79,7 @@ const sources = (extra: Partial<OverviewSources> = {}): OverviewSources => ({
   ],
   entries: [],
   calendars: [{ id: 'home', title: 'Home', color: '#22c55e', source: 'iCloud' }],
-  hiddenProjects: [],
-  hiddenCalendars: [],
+  hidden: [],
   holidays: new Set(),
   ...extra,
 });
@@ -232,22 +241,32 @@ describe('what is on a day', () => {
     expect(days['2026-12-21'].items[0].repeating).toBe(true);
   });
 
-  test('what Time Blocking hides is hidden here too', () => {
-    const hidden = overviewDays(
-      week,
-      sources({
-        blocks: [
-          block('Write', '2026-12-22', '10:00', '11:00', { projectId: 'thesis' }),
-          block('Loose', '2026-12-22', '12:00', '13:00'),
-        ],
-        todos: [todo('Thesis todo', '2026-12-22', { projectId: 'thesis' })],
-        entries: [entry('Dentist', at('2026-12-22', '08:30'), at('2026-12-22', '09:00'))],
-        hiddenProjects: ['thesis', INBOX_KEY],
-        hiddenCalendars: ['home'],
-      })
+  test('the filters hide time blocks, todos, a calendar or the days off', () => {
+    const everything = {
+      blocks: [block('Write', '2026-12-22', '10:00', '11:00', { projectId: 'thesis' })],
+      todos: [todo('Thesis todo', '2026-12-22', { projectId: 'thesis' })],
+      entries: [
+        entry('Dentist', at('2026-12-22', '08:30'), at('2026-12-22', '09:00')),
+        entry('Anna', '2026-12-22', '2026-12-23', { allDay: true, calendarId: 'birthdays' }),
+      ],
+      holidays: new Set(['2026-12-22']),
+    };
+    const shown = (hidden: string[]) =>
+      overviewDays(week, sources({ ...everything, hidden }))['2026-12-22'];
+    expect(titles(shown([]).items)).toEqual(['Anna', 'Thesis todo', 'Dentist', 'Write']);
+    expect(titles(shown([FILTER_BLOCKS]).items)).toEqual(['Anna', 'Thesis todo', 'Dentist']);
+    expect(shown([FILTER_BLOCKS]).plannedMinutes).toBe(0);
+    expect(titles(shown([FILTER_TODOS]).items)).toEqual(['Anna', 'Dentist', 'Write']);
+    // Not the birthdays: everything but that calendar.
+    expect(titles(shown([calendarFilter('birthdays')]).items)).not.toContain('Anna');
+    // Only the birthdays.
+    const only = [FILTER_BLOCKS, FILTER_TODOS, FILTER_DAYS_OFF, calendarFilter('home')];
+    expect(titles(shown(only).items)).toEqual(['Anna']);
+    expect(shown(only)).toMatchObject({ holiday: false });
+    expect(shown([])).toMatchObject({ holiday: true });
+    expect(overviewDays(week, sources({ hidden: [FILTER_DAYS_OFF] }))['2026-12-25'].feiertag).toBe(
+      ''
     );
-    expect(hidden['2026-12-22'].items).toEqual([]);
-    expect(hidden['2026-12-22'].plannedMinutes).toBe(0);
   });
 
   test('Feiertage and holidays are marked', () => {
@@ -273,6 +292,110 @@ describe('what is on a day', () => {
       blocks: 7,
       events: 2,
       todos: 2,
+    });
+  });
+});
+
+describe('the switches above the calendar', () => {
+  const calendars = [
+    { id: 'a', title: 'Kalender', color: '#0088ff', source: 'Exchange' },
+    { id: 'b', title: 'Birthdays', color: '#8295af', source: 'Other' },
+    { id: 'c', title: 'Kalender', color: '#ff8d28', source: 'Uni' },
+  ];
+  const filters = overviewFilters(calendars);
+
+  test('one for blocks, todos and days off, and one for each calendar', () => {
+    expect(filters.map(filter => filter.key)).toEqual([
+      FILTER_BLOCKS,
+      FILTER_TODOS,
+      FILTER_DAYS_OFF,
+      'calendar:a',
+      'calendar:b',
+      'calendar:c',
+    ]);
+    // Two calendars with one name are told apart by where they come from.
+    expect(filters.slice(3).map(filter => filter.label)).toEqual([
+      'Kalender · Exchange',
+      'Birthdays',
+      'Kalender · Uni',
+    ]);
+    expect(filters[4].color).toBe('#8295af');
+  });
+
+  test('a click hides or shows one', () => {
+    expect(toggleFilter([], 'calendar:b')).toEqual(['calendar:b']);
+    expect(toggleFilter(['calendar:b', FILTER_TODOS], 'calendar:b')).toEqual([FILTER_TODOS]);
+  });
+
+  test('"only" shows one alone, and again brings everything back', () => {
+    const onlyBirthdays = onlyFilter([FILTER_TODOS], 'calendar:b', filters);
+    expect(onlyBirthdays).toEqual([
+      FILTER_BLOCKS,
+      FILTER_TODOS,
+      FILTER_DAYS_OFF,
+      'calendar:a',
+      'calendar:c',
+    ]);
+    expect(onlyFilter(onlyBirthdays, 'calendar:b', filters)).toEqual([]);
+    // Another one takes over.
+    expect(onlyFilter(onlyBirthdays, FILTER_TODOS, filters)).not.toContain(FILTER_TODOS);
+  });
+
+  test('a saved choice drops calendars that are gone, once the calendars are known', () => {
+    const saved = [FILTER_TODOS, 'calendar:b', 'calendar:gone', 'junk'];
+    expect(knownHidden(saved, filters, true)).toEqual([FILTER_TODOS, 'calendar:b']);
+    expect(knownHidden(saved, overviewFilters([]), false)).toEqual([
+      FILTER_TODOS,
+      'calendar:b',
+      'calendar:gone',
+    ]);
+  });
+});
+
+describe('planning the year', () => {
+  const december = overviewDates('year', '2026-12-01').filter(date => date >= '2026-12-01');
+  const days = overviewDays(
+    december,
+    sources({
+      entries: [
+        entry('Skiing', '2026-12-27', '2027-01-03', { allDay: true }),
+        entry('Anna', '2026-12-28', '2026-12-29', { allDay: true, calendarId: 'birthdays' }),
+        entry('Dentist', at('2026-12-22', '08:30'), at('2026-12-22', '09:00')),
+        // A calendar of public holidays names the Feiertag again.
+        entry('1. weihnachtstag', '2026-12-25', '2026-12-26', { allDay: true }),
+      ],
+      calendars: [
+        { id: 'home', title: 'Home', color: '#22c55e', source: 'iCloud' },
+        { id: 'birthdays', title: 'Birthdays', color: '#a855f7', source: 'Other' },
+      ],
+      // Monday to Thursday, the Friday after Christmas left out, then the next week.
+      holidays: new Set(['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28']),
+    })
+  );
+
+  test('a day takes the colour of its longest all-day entry', () => {
+    expect(dayEvent(days['2026-12-28'])).toMatchObject({ title: 'Skiing', spanDays: 7 });
+    expect(dayEvent(days['2026-12-27'])).toMatchObject({ color: '#22c55e' });
+    // Appointments with a time do not colour the day.
+    expect(dayEvent(days['2026-12-22'])).toBeNull();
+    expect(dayEvent(undefined)).toBeNull();
+  });
+
+  test('a month lists each entry once, Feiertage on workdays, and holidays in runs', () => {
+    const dates = monthKeyDates('2026-12-01', days).map(
+      date => `${keyDateDays(date)} ${date.title} [${date.kind}]`
+    );
+    expect(dates).toEqual([
+      // The weekend and the Feiertag do not split the holiday; 26 December is a Saturday.
+      '21–28 Holiday (5 days) [holiday]',
+      '25 1. Weihnachtstag [feiertag]',
+      '27–31 Skiing [event]',
+      '28 Anna [event]',
+    ]);
+    expect(monthKeyDates('2026-12-15', days)[2]).toMatchObject({
+      from: '2026-12-27',
+      to: '2026-12-31',
+      color: '#22c55e',
     });
   });
 });

@@ -26,8 +26,6 @@ export type OverviewMode = 'year' | 'month' | 'week';
 export const OVERVIEW_MODES: OverviewMode[] = ['year', 'month', 'week'];
 
 const DATE = 'YYYY-MM-DD';
-// What Time Blocking's project filter calls blocks without a project.
-export const INBOX_KEY = 'inbox';
 
 const day = (date: string) => moment(date, DATE);
 
@@ -179,6 +177,12 @@ export interface OverviewItem {
   source: string;
   location: string;
   repeating: boolean;
+  // The block, calendar entry or todo this is (the same on each of its days).
+  ref: string;
+  // What shows or hides it (see overviewFilters).
+  filter: string;
+  // An all-day calendar entry: how many days it lasts. 1 for everything else.
+  spanDays: number;
 }
 
 export interface OverviewDay {
@@ -197,11 +201,67 @@ export interface OverviewSources {
   projects: TodoProject[];
   entries: CalendarEntry[];
   calendars: CalendarInfo[];
-  // Hidden in Time Blocking, so hidden here: project ids (and INBOX_KEY), calendar ids.
-  hiddenProjects: string[];
-  hiddenCalendars: string[];
+  // What the page's filters hide: the keys of overviewFilters.
+  hidden: string[];
   // The days off (see util/timeOff).
   holidays: Set<string>;
+}
+
+/* Filters: what the page shows */
+
+export const FILTER_BLOCKS = 'blocks';
+export const FILTER_TODOS = 'todos';
+// Feiertage and holidays.
+export const FILTER_DAYS_OFF = 'daysOff';
+export const calendarFilter = (calendarId: string) => `calendar:${calendarId}`;
+
+export interface OverviewFilter {
+  key: string;
+  label: string;
+  color: string;
+  // What it is, for a tooltip: "Calendar from iCloud".
+  hint: string;
+}
+
+// The switches above the calendar: time blocks, todos, days off, and one for each of the
+// Mac's calendars (so birthdays can be hidden, or shown alone). Two calendars with the
+// same name are told apart by where they come from.
+export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
+  const titles = new Map<string, number>();
+  calendars.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
+  return [
+    { key: FILTER_BLOCKS, label: 'Time blocks', color: '#2563eb', hint: 'From Time Blocking' },
+    { key: FILTER_TODOS, label: 'Todos', color: '#7c3aed', hint: 'Todos with a due date' },
+    { key: FILTER_DAYS_OFF, label: 'Days off', color: '#d97706', hint: 'Feiertage and holidays' },
+    ...calendars.map(calendar => ({
+      key: calendarFilter(calendar.id),
+      label:
+        (titles.get(calendar.title) || 0) > 1 && calendar.source
+          ? `${calendar.title} · ${calendar.source}`
+          : calendar.title,
+      color: calendar.color,
+      hint: calendar.source ? `Calendar from ${calendar.source}` : 'Calendar',
+    })),
+  ];
+}
+
+// Hides what is shown, shows what is hidden.
+export function toggleFilter(hidden: string[], key: string): string[] {
+  return hidden.includes(key) ? hidden.filter(each => each !== key) : [...hidden, key];
+}
+
+// Shows this one alone; again on the one that is shown alone, everything comes back.
+export function onlyFilter(hidden: string[], key: string, filters: OverviewFilter[]): string[] {
+  const others = filters.map(filter => filter.key).filter(each => each !== key);
+  const alone = !hidden.includes(key) && others.every(each => hidden.includes(each));
+  return alone ? [] : others;
+}
+
+// The saved choice, without switches that no longer exist (a calendar that was removed).
+// While the Mac's calendars are not known yet, their keys are kept.
+export function knownHidden(hidden: string[], filters: OverviewFilter[], calendarsKnown: boolean) {
+  const keys = new Set(filters.map(filter => filter.key));
+  return hidden.filter(key => keys.has(key) || (!calendarsKnown && key.startsWith('calendar:')));
 }
 
 const range = (start: number, end: number) => `${minutesToTime(start)}–${minutesToTime(end)}`;
@@ -218,14 +278,16 @@ export function overviewDays(
   dates: string[],
   sources: OverviewSources
 ): Record<string, OverviewDay> {
+  const hidden = new Set(sources.hidden);
+  const daysOff = !hidden.has(FILTER_DAYS_OFF);
   const days: Record<string, OverviewDay> = {};
   dates.forEach(date => {
     days[date] = {
       date,
       items: [],
       plannedMinutes: 0,
-      feiertag: feiertage(Number(date.slice(0, 4)))[date] || '',
-      holiday: sources.holidays.has(date),
+      feiertag: (daysOff && feiertage(Number(date.slice(0, 4)))[date]) || '',
+      holiday: daysOff && sources.holidays.has(date),
     };
   });
 
@@ -235,12 +297,10 @@ export function overviewDays(
   sources.todos.forEach(todo => {
     todosById[todo.id] = todo;
   });
-  const hiddenProjects = new Set(sources.hiddenProjects);
 
   // Blocks: one that does not repeat is on its own day; a series is asked day by day.
-  sources.blocks.forEach(block => {
+  (hidden.has(FILTER_BLOCKS) ? [] : sources.blocks).forEach(block => {
     const project = projects.get(blockProjectId(block, todosById, projectIds));
-    if (hiddenProjects.has(project ? project.id : INBOX_KEY)) return;
     const startMinute = timeToMinutes(block.start);
     const endMinute = endTimeToMinutes(block.end);
     (isRepeating(block) ? dates : [block.date]).forEach(date => {
@@ -259,18 +319,23 @@ export function overviewDays(
         source: project ? project.name : '',
         location: '',
         repeating: isRepeating(block),
+        ref: block.id,
+        filter: FILTER_BLOCKS,
+        spanDays: 1,
       });
     });
   });
 
   // The Mac's calendars.
   const calendars = new Map(sources.calendars.map(calendar => [calendar.id, calendar]));
-  const hiddenCalendars = new Set(sources.hiddenCalendars);
-  const entries = sources.entries.filter(entry => !hiddenCalendars.has(entry.calendarId));
+  const entries = sources.entries.filter(entry => !hidden.has(calendarFilter(entry.calendarId)));
   const calendarItem = (entry: CalendarEntry, date: string, start: number, end: number) => {
     const calendar = calendars.get(entry.calendarId);
     const allDay = start < 0;
     days[date].items.push({
+      ref: entry.id,
+      filter: calendarFilter(entry.calendarId),
+      spanDays: entry.allDay ? Math.max(1, day(entry.end).diff(day(entry.start), 'days')) : 1,
       key: `calendar:${entry.id}@${date}`,
       kind: 'calendar',
       title: entry.title || 'Busy',
@@ -295,11 +360,10 @@ export function overviewDays(
   }
 
   // Open todos, on the day they are due.
-  sources.todos.forEach(todo => {
+  (hidden.has(FILTER_TODOS) ? [] : sources.todos).forEach(todo => {
     const target = days[todo.dueDate];
     if (!target || todo.completed) return;
     const project = projects.get(todo.projectId);
-    if (hiddenProjects.has(project ? project.id : INBOX_KEY)) return;
     const minute = timeToMinutes(todo.dueTime);
     const timed = Number.isFinite(minute);
     target.items.push({
@@ -314,11 +378,117 @@ export function overviewDays(
       source: project ? project.name : '',
       location: '',
       repeating: false,
+      ref: todo.id,
+      filter: FILTER_TODOS,
+      spanDays: 1,
     });
   });
 
   dates.forEach(date => days[date].items.sort(byTime));
   return days;
+}
+
+/* Planning the year: what a day stands for, and the dates of a month worth knowing */
+
+// The all-day calendar entry that gives a day its colour in the year. The longest one wins:
+// a trip matters more than a birthday on one of its days.
+export function dayEvent(of: OverviewDay | undefined): OverviewItem | null {
+  const events = (of ? of.items : []).filter(item => item.kind === 'calendar' && item.allDay);
+  if (events.length === 0) return null;
+  return events.reduce((best, item) => (item.spanDays > best.spanDays ? item : best));
+}
+
+export interface KeyDate {
+  key: string;
+  // Its first and last day within the month.
+  from: string;
+  to: string;
+  title: string;
+  kind: 'event' | 'holiday' | 'feiertag';
+  // An entry's calendar colour; days off have their own (see the page's styles).
+  color: string;
+}
+
+const sameName = (a: string, b: string) =>
+  Boolean(a) && a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+// The dates of the month `first` starts: each all-day calendar entry once, however long it
+// lasts; Feiertage on workdays; and holidays, days in a row as one (a weekend or Feiertag
+// between them does not split them).
+export function monthKeyDates(first: string, days: Record<string, OverviewDay>): KeyDate[] {
+  const start = day(first).startOf('month');
+  const dates = datesFrom(start.format(DATE), start.daysInMonth());
+  const events = new Map<string, KeyDate>();
+  const others: KeyDate[] = [];
+  let holiday: KeyDate | null = null;
+  let holidayDays = 0;
+  const closeHoliday = () => {
+    if (!holiday) return;
+    holiday.title = holidayDays === 1 ? 'Holiday' : `Holiday (${holidayDays} days)`;
+    others.push(holiday);
+    holiday = null;
+    holidayDays = 0;
+  };
+  dates.forEach(date => {
+    const each = days[date];
+    if (!each) return;
+    each.items.forEach(item => {
+      if (item.kind !== 'calendar' || !item.allDay) return;
+      // A calendar of public holidays names the Feiertag again: once is enough.
+      if (item.spanDays === 1 && sameName(item.title, each.feiertag)) return;
+      const known = events.get(item.ref);
+      if (known) known.to = date;
+      else {
+        events.set(item.ref, {
+          key: `event:${item.ref}`,
+          from: date,
+          to: date,
+          title: item.title,
+          kind: 'event',
+          color: item.color,
+        });
+      }
+    });
+    const weekend = day(date).isoWeekday() >= 6;
+    if (each.feiertag && !weekend) {
+      others.push({
+        key: `feiertag:${date}`,
+        from: date,
+        to: date,
+        title: each.feiertag,
+        kind: 'feiertag',
+        color: '',
+      });
+    }
+    if (each.holiday) {
+      if (holiday) holiday.to = date;
+      else {
+        holiday = {
+          key: `holiday:${date}`,
+          from: date,
+          to: date,
+          title: '',
+          kind: 'holiday',
+          color: '',
+        };
+      }
+      holidayDays += 1;
+    } else if (!weekend && !each.feiertag) {
+      closeHoliday();
+    }
+  });
+  closeHoliday();
+  return [...events.values(), ...others].sort(
+    (a, b) =>
+      a.from.localeCompare(b.from) || b.to.localeCompare(a.to) || a.title.localeCompare(b.title)
+  );
+}
+
+// "3–14", "25": the days of a key date.
+export function keyDateDays(date: Pick<KeyDate, 'from' | 'to'>): string {
+  const from = Number(date.from.slice(8));
+  const to = Number(date.to.slice(8));
+  return from === to ? String(from) : `${from}–${to}`;
 }
 
 /* The numbers above the calendar, and the shading of the year */

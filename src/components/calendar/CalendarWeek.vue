@@ -313,6 +313,12 @@ export default {
   color: inherit !important;
 }
 
+// Stretched to the window's edge (see .ov-layout--fit in views/Calendar.vue): the days
+// reach down to it.
+.ov-layout--fit .ovw-day {
+  min-height: 0;
+}
+
 // Narrow: the days under each other, each with its date at the left.
 @media (max-width: 899.98px) {
   .ovw {

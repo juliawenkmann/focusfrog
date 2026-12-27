@@ -8,7 +8,7 @@ div.ovm
       :key="name"
       :class="{ 'ovm-weekday--weekend': index >= 5 }"
     ) {{ name }}
-  div.ovm-body
+  div.ovm-body(ref="body")
     div.ovm-week(v-for="week in rows" :key="week.start")
       button.ovm-weeknumber(
         type="button"
@@ -57,9 +57,13 @@ import { minutesToTime } from '~/util/calendarBlocks';
 import { durationLabel, MonthWeek, OverviewDay } from '~/util/calendarOverview';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
-// A day shows three things, or two and how many more.
-const MAX_CHIPS = 3;
+// A day shows as many things as it has room for (at least two), or one fewer and how many
+// more there are.
+const MIN_CHIPS = 2;
 const MAX_DOTS = 4;
+// In pixels: a day's own lines (its number, its paddings), and one thing on it.
+const DAY_HEAD_HEIGHT = 46;
+const CHIP_HEIGHT = 20.5;
 
 export default {
   name: 'CalendarMonth',
@@ -70,7 +74,12 @@ export default {
     today: { type: String, required: true },
   },
   data() {
-    return { weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] };
+    return {
+      weekdays: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      // How many things fit on a day at the height the weeks have now.
+      maxChips: 3,
+      observer: null as ResizeObserver | null,
+    };
   },
   computed: {
     rows() {
@@ -81,7 +90,29 @@ export default {
       }));
     },
   },
+  mounted() {
+    this.measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => this.measure());
+      this.observer.observe(this.$refs.body as HTMLElement);
+    }
+  },
+  // Another month can have more or fewer weeks, so taller or shorter days.
+  updated() {
+    this.measure();
+  },
+  beforeDestroy() {
+    this.observer?.disconnect();
+  },
   methods: {
+    measure() {
+      const body = this.$refs.body as HTMLElement | undefined;
+      const weeks = (this.weeks as MonthWeek[]).length;
+      if (!body || weeks === 0) return;
+      const room = Math.floor((body.clientHeight / weeks - DAY_HEAD_HEIGHT) / CHIP_HEIGHT);
+      const chips = Math.max(MIN_CHIPS, room);
+      if (chips !== this.maxChips) this.maxChips = chips;
+    },
     cell(date: string, inMonth: boolean) {
       const day = this.days[date] as OverviewDay | undefined;
       const value = moment(date, DATE_FORMAT);
@@ -92,7 +123,7 @@ export default {
         color: item.color,
         start: item.allDay ? '' : minutesToTime(item.startMinute),
       }));
-      const shown = items.length > MAX_CHIPS ? items.slice(0, MAX_CHIPS - 1) : items;
+      const shown = items.length > this.maxChips ? items.slice(0, this.maxChips - 1) : items;
       const weekend = value.isoWeekday() >= 6;
       const isToday = date === this.today;
       const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
@@ -361,6 +392,19 @@ export default {
   height: 0.36rem;
   border-radius: 999px;
   background: var(--item-color);
+}
+
+// Stretched to the window's edge (see .ov-layout--fit in views/Calendar.vue): the weeks
+// share the height.
+.ov-layout--fit .ovm {
+  display: flex;
+  flex-direction: column;
+}
+
+// The weeks may get a little lower than usual, so that a month fits a laptop's window.
+.ov-layout--fit .ovm-body {
+  flex: 1 1 auto;
+  grid-auto-rows: minmax(5.6rem, 1fr);
 }
 
 // Narrow days keep the titles: the times are in the day's details.
