@@ -698,6 +698,8 @@ export default {
       this.todayKey = today();
       void this.loadSources();
       void this.loadFeed(true);
+      // A photo that could not be read before (offline, not signed in yet) is asked for again.
+      loadCalendarPhotos(this.photoIds);
     },
     setHidden(hidden: string[]) {
       this.hidden = hidden;
