@@ -19,25 +19,27 @@ div.ovw
       div.ovw-item(
         v-for="item in column.items"
         :key="item.key"
-        :class="'ovw-item--' + item.kind"
+        :class="['ovw-item--' + item.kind, { 'ovw-item--done': item.done }]"
         :style="{ '--item-color': item.color }"
         :title="item.title"
       )
         span.ovw-item-time
+          icon.ovw-item-check(v-if="item.done" name="check" scale="0.55")
           | {{ item.time }}
-          icon.ovw-item-repeat(v-if="item.repeating" name="redo" scale="0.5")
+          icon.ovw-item-repeat(v-if="item.repeating && !item.done" name="redo" scale="0.5")
         span.ovw-item-title {{ item.title }}
         span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
       p.ovw-empty(v-if="column.items.length === 0") {{ column.emptyText }}
       router-link.ovw-plan(
         :to="{ path: '/time-blocking', query: { date: column.date } }"
-        :aria-label="'Plan ' + column.long + ' in Time Blocking'"
+        :aria-label="column.planLabel + ': ' + column.long + ' in Time Blocking'"
       )
-        span.ovw-plan-text Plan day
+        span.ovw-plan-text {{ column.planLabel }}
         icon(name="chevron-right" scale="0.6")
 </template>
 
 <script lang="ts">
+import 'vue-awesome/icons/check';
 import 'vue-awesome/icons/chevron-right';
 import 'vue-awesome/icons/redo';
 import moment from 'moment';
@@ -75,7 +77,8 @@ export default {
           planned: day && day.plannedMinutes > 0 ? durationLabel(day.plannedMinutes) : '',
           worked: worked > 0 ? durationLabel(worked) : '',
           items: day ? day.items : [],
-          emptyText: offLabel || weekend ? 'Free' : date < this.today ? 'Nothing' : 'Open',
+          emptyText: offLabel || weekend ? 'Free' : date < this.today ? '' : 'Open',
+          planLabel: date < this.today ? 'Open day' : 'Plan day',
           classes: {
             'ovw-day--today': isToday,
             'ovw-day--selected': date === this.selected,
@@ -251,6 +254,22 @@ export default {
 
 .ovw-item-repeat {
   margin-left: 0.25rem;
+}
+
+// A todo that was done that day: a solid line and a tick, in a quieter tone.
+.ovw-item--done {
+  border: 0;
+  border-left: 3px solid var(--item-color);
+  background: var(--ov-well);
+}
+
+.ovw-item-check {
+  margin-right: 0.25rem;
+  color: var(--item-color);
+}
+
+.ovw-item--done .ovw-item-title {
+  color: var(--ov-soft) !important;
 }
 
 .ovw-item-title {

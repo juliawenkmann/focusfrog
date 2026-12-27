@@ -1,6 +1,7 @@
 // The Calendar page: a year, a month or a week at a glance. What is on a day comes from the
-// time blocks, the Mac's calendars, todos with a due date, Feiertage and holidays. The page
-// only reads them. Pure functions, so the rules can be tested on their own.
+// Mac's calendars, Feiertage and holidays, the time blocks, and the todos. Days gone by show
+// what was done (the todos finished that day), not what was planned; days to come show the
+// plans. The page only reads them. Pure functions, so the rules can be tested on their own.
 import moment from 'moment';
 import {
   endTimeToMinutes,
@@ -19,7 +20,7 @@ import {
   timedCalendarOccurrences,
 } from '~/util/calendarEntries';
 import { feiertage } from '~/util/timeOff';
-import { blockProjectId, PlannableTodo } from '~/util/todoPlanning';
+import { blockProjectId } from '~/util/todoPlanning';
 import { INBOX_PROJECT_COLOR, TodoProject } from '~/util/todoProjects';
 
 export type OverviewMode = 'year' | 'month' | 'week';
@@ -160,6 +161,41 @@ export function readableBlocks(value: unknown): TimeBlock[] {
     }));
 }
 
+// The fields of a todo the calendar needs (todos are kept by the Todos page).
+export interface OverviewTodo {
+  id: string;
+  title: string;
+  projectId: string;
+  dueDate: string;
+  dueTime: string;
+  completed: boolean;
+  // Comes back by itself (daily, weekly, ...).
+  repeats: boolean;
+  // When it was last finished ('' if never, or if it was opened again). A repeating todo
+  // keeps only its latest time, so earlier ones cannot be shown.
+  doneAt: string;
+}
+
+export function calendarTodos(value: unknown): OverviewTodo[] {
+  const text = (field: unknown) => (typeof field === 'string' ? field : '');
+  return (Array.isArray(value) ? value : [])
+    .filter(todo => todo && typeof todo.id === 'string' && typeof todo.title === 'string')
+    .map(todo => {
+      const completed = Boolean(todo.completed);
+      const repeats = text(todo.repeat) !== '' && todo.repeat !== 'none';
+      return {
+        id: todo.id,
+        title: todo.title,
+        projectId: text(todo.projectId),
+        dueDate: text(todo.dueDate),
+        dueTime: text(todo.dueTime),
+        completed,
+        repeats,
+        doneAt: completed ? text(todo.completedAt) : repeats ? text(todo.lastCompletedAt) : '',
+      };
+    });
+}
+
 export type OverviewItemKind = 'block' | 'calendar' | 'todo';
 
 export interface OverviewItem {
@@ -183,13 +219,15 @@ export interface OverviewItem {
   filter: string;
   // An all-day calendar entry: how many days it lasts. 1 for everything else.
   spanDays: number;
+  // A todo that was finished on this day (not one that is due).
+  done: boolean;
 }
 
 export interface OverviewDay {
   date: string;
   // All day first, then by start time.
   items: OverviewItem[];
-  // Time blocked on this day, in minutes.
+  // Time blocked on this day, in minutes (nothing on days gone by).
   plannedMinutes: number;
   feiertag: string;
   holiday: boolean;
@@ -197,7 +235,7 @@ export interface OverviewDay {
 
 export interface OverviewSources {
   blocks: TimeBlock[];
-  todos: PlannableTodo[];
+  todos: OverviewTodo[];
   projects: TodoProject[];
   entries: CalendarEntry[];
   calendars: CalendarInfo[];
@@ -205,6 +243,9 @@ export interface OverviewSources {
   hidden: string[];
   // The days off (see util/timeOff).
   holidays: Set<string>;
+  // Today, and when a day starts ("04:00"): a todo finished at 01:00 was done the day before.
+  todayKey: string;
+  startOfDay: string;
 }
 
 /* Filters: what the page shows */
@@ -231,7 +272,7 @@ export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
   calendars.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
   return [
     { key: FILTER_BLOCKS, label: 'Time blocks', color: '#2563eb', hint: 'From Time Blocking' },
-    { key: FILTER_TODOS, label: 'Todos', color: '#7c3aed', hint: 'Todos with a due date' },
+    { key: FILTER_TODOS, label: 'Todos', color: '#7c3aed', hint: 'Done, and due on a day' },
     { key: FILTER_DAYS_OFF, label: 'Days off', color: '#d97706', hint: 'Feiertage and holidays' },
     ...calendars.map(calendar => ({
       key: calendarFilter(calendar.id),
@@ -266,8 +307,10 @@ export function knownHidden(hidden: string[], filters: OverviewFilter[], calenda
 
 const range = (start: number, end: number) => `${minutesToTime(start)}–${minutesToTime(end)}`;
 
+// All-day entries first, then by time; a todo that is only due that day comes last.
 function byTime(a: OverviewItem, b: OverviewItem): number {
-  if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+  const place = (item: OverviewItem) => (!item.allDay ? 1 : item.kind === 'todo' ? 2 : 0);
+  if (place(a) !== place(b)) return place(a) - place(b);
   return (
     a.startMinute - b.startMinute || a.endMinute - b.endMinute || a.title.localeCompare(b.title)
   );
@@ -293,7 +336,7 @@ export function overviewDays(
 
   const projects = new Map(sources.projects.map(project => [project.id, project]));
   const projectIds = new Set(projects.keys());
-  const todosById: Record<string, PlannableTodo> = {};
+  const todosById: Record<string, OverviewTodo> = {};
   sources.todos.forEach(todo => {
     todosById[todo.id] = todo;
   });
@@ -305,7 +348,8 @@ export function overviewDays(
     const endMinute = endTimeToMinutes(block.end);
     (isRepeating(block) ? dates : [block.date]).forEach(date => {
       const target = days[date];
-      if (!target || !occursOn(block, date)) return;
+      // A plan: not shown on days gone by.
+      if (!target || date < sources.todayKey || !occursOn(block, date)) return;
       target.plannedMinutes += Math.max(0, endMinute - startMinute);
       target.items.push({
         key: `block:${block.id}@${date}`,
@@ -322,6 +366,7 @@ export function overviewDays(
         ref: block.id,
         filter: FILTER_BLOCKS,
         spanDays: 1,
+        done: false,
       });
     });
   });
@@ -336,6 +381,7 @@ export function overviewDays(
       ref: entry.id,
       filter: calendarFilter(entry.calendarId),
       spanDays: entry.allDay ? Math.max(1, day(entry.end).diff(day(entry.start), 'days')) : 1,
+      done: false,
       key: `calendar:${entry.id}@${date}`,
       kind: 'calendar',
       title: entry.title || 'Busy',
@@ -359,28 +405,50 @@ export function overviewDays(
     );
   }
 
-  // Open todos, on the day they are due.
+  // Todos. Up to today: on the day they were finished. From today on: on the day they are
+  // due, if they are still open and do not repeat (a repeating one is routine, not a plan).
+  const offset = timeToMinutes(sources.startOfDay) || 0;
   (hidden.has(FILTER_TODOS) ? [] : sources.todos).forEach(todo => {
-    const target = days[todo.dueDate];
-    if (!target || todo.completed) return;
     const project = projects.get(todo.projectId);
+    const item = {
+      kind: 'todo' as const,
+      title: todo.title,
+      color: project ? project.color : INBOX_PROJECT_COLOR,
+      source: project ? project.name : '',
+      location: '',
+      repeating: todo.repeats,
+      ref: todo.id,
+      filter: FILTER_TODOS,
+      spanDays: 1,
+    };
+    const finished = todo.doneAt ? moment(todo.doneAt) : null;
+    if (finished && finished.isValid()) {
+      const date = finished.clone().subtract(offset, 'minutes').format(DATE);
+      const minute = finished.hours() * 60 + finished.minutes();
+      if (days[date] && date <= sources.todayKey) {
+        days[date].items.push({
+          ...item,
+          key: `done:${todo.id}`,
+          allDay: false,
+          startMinute: minute,
+          endMinute: minute,
+          time: `Done ${finished.format('HH:mm')}`,
+          done: true,
+        });
+      }
+    }
+    const target = days[todo.dueDate];
+    if (!target || todo.completed || todo.repeats || todo.dueDate < sources.todayKey) return;
     const minute = timeToMinutes(todo.dueTime);
     const timed = Number.isFinite(minute);
     target.items.push({
+      ...item,
       key: `todo:${todo.id}`,
-      kind: 'todo',
-      title: todo.title,
-      color: project ? project.color : INBOX_PROJECT_COLOR,
       allDay: !timed,
       startMinute: timed ? minute : -1,
       endMinute: timed ? minute : -1,
       time: timed ? `Due ${todo.dueTime}` : 'Due',
-      source: project ? project.name : '',
-      location: '',
-      repeating: false,
-      ref: todo.id,
-      filter: FILTER_TODOS,
-      spanDays: 1,
+      done: false,
     });
   });
 
@@ -518,19 +586,29 @@ export interface OverviewStats {
   plannedMinutes: number;
   blocks: number;
   events: number;
+  // Todos due, and todos done.
   todos: number;
+  done: number;
   // Feiertage on weekdays, and holidays.
   daysOff: number;
 }
 
 export function overviewStats(days: OverviewDay[]): OverviewStats {
-  const stats: OverviewStats = { plannedMinutes: 0, blocks: 0, events: 0, todos: 0, daysOff: 0 };
+  const stats: OverviewStats = {
+    plannedMinutes: 0,
+    blocks: 0,
+    events: 0,
+    todos: 0,
+    done: 0,
+    daysOff: 0,
+  };
   const todos = new Set<string>();
   days.forEach(each => {
     stats.plannedMinutes += each.plannedMinutes;
     each.items.forEach(item => {
       if (item.kind === 'block') stats.blocks += 1;
       else if (item.kind === 'calendar') stats.events += 1;
+      else if (item.done) stats.done += 1;
       else todos.add(item.key);
     });
     const weekday = day(each.date).isoWeekday() <= 5;

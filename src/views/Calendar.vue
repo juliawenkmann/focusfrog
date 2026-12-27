@@ -30,7 +30,7 @@ div.ov-page(:class="'ov-page--' + mode")
           @click="setMode(option.value)"
         ) {{ option.text }}
 
-  div.ov-stats(aria-label="In view")
+  div.ov-stats(v-if="statTiles.length > 0" aria-label="In view")
     div.ov-stat(v-for="tile in statTiles" :key="tile.label" :class="'ov-stat--' + tile.tone")
       span.ov-stat-value {{ tile.value }}
       span.ov-stat-label {{ tile.label }}
@@ -126,6 +126,7 @@ import type { TimeBlock } from '~/util/calendarBlocks';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
   calendarFilter,
+  calendarTodos,
   durationLabel,
   isOverviewMode,
   knownHidden,
@@ -136,6 +137,7 @@ import {
   OverviewDay,
   overviewDays,
   OverviewFilter,
+  OverviewTodo,
   overviewFilters,
   OverviewMode,
   overviewStats,
@@ -161,8 +163,6 @@ import {
   normalizeHolidayChoices,
 } from '~/util/timeOff';
 import type { HolidayDay } from '~/util/timeOff';
-import { normalizePlannableTodos } from '~/util/todoPlanning';
-import type { PlannableTodo } from '~/util/todoPlanning';
 import { normalizeTodoProjects } from '~/util/todoProjects';
 import type { TodoProject } from '~/util/todoProjects';
 import { MANUAL_WORK_SERVER_KEY, normalizeManualWorkEntries } from '~/util/workDay';
@@ -253,7 +253,7 @@ export default {
       todayTimer: 0,
       // Everything below is only read here: Time Blocking, Todos and Hours keep it.
       blocks: [] as TimeBlock[],
-      todos: [] as PlannableTodo[],
+      todos: [] as OverviewTodo[],
       projects: [] as TodoProject[],
       daySums: {} as Record<string, DaySum>,
       manualWork: [] as ManualWorkEntry[],
@@ -305,6 +305,8 @@ export default {
         holidays: new Set(
           (this.holidayList as HolidayDay[]).filter(each => each.counted).map(each => each.date)
         ),
+        todayKey: this.todayKey,
+        startOfDay: this.startOfDay,
       });
     },
     filters(): OverviewFilter[] {
@@ -352,34 +354,22 @@ export default {
         (total, each) => total + (this.worked[each.date] || 0),
         0
       );
+      // What is there to say about these days: days off and entries first, plans for the days
+      // to come, and what was done on the days gone by. Nothing is said about what is not there.
+      const count = (n: number, one: string, many: string, tone: string) =>
+        n > 0 ? [{ label: n === 1 ? one : many, value: String(n), tone }] : [];
       const tiles = [
-        { label: 'Planned', value: totalLabel(stats.plannedMinutes), tone: 'plan' },
-        {
-          label: stats.blocks === 1 ? 'Block' : 'Blocks',
-          value: String(stats.blocks),
-          tone: 'plan',
-        },
-        {
-          label: stats.todos === 1 ? 'Todo due' : 'Todos due',
-          value: String(stats.todos),
-          tone: 'todo',
-        },
-        {
-          label: stats.daysOff === 1 ? 'Day off' : 'Days off',
-          value: String(stats.daysOff),
-          tone: 'off',
-        },
+        ...count(stats.daysOff, 'Day off', 'Days off', 'off'),
+        ...count(stats.events, 'Calendar entry', 'Calendar entries', 'event'),
+        ...(stats.plannedMinutes > 0
+          ? [{ label: 'Planned', value: totalLabel(stats.plannedMinutes), tone: 'plan' }]
+          : []),
+        ...count(stats.todos, 'Todo due', 'Todos due', 'todo'),
+        ...count(stats.done, 'Todo done', 'Todos done', 'todo'),
+        ...(workedTotal > 0
+          ? [{ label: 'Worked', value: totalLabel(workedTotal), tone: 'work' }]
+          : []),
       ];
-      if (this.feed && this.feed.status === 'granted') {
-        tiles.splice(2, 0, {
-          label: stats.events === 1 ? 'Calendar entry' : 'Calendar entries',
-          value: String(stats.events),
-          tone: 'event',
-        });
-      }
-      if (workedTotal > 0) {
-        tiles.push({ label: 'Worked', value: totalLabel(workedTotal), tone: 'work' });
-      }
       return tiles;
     },
     title(): string {
@@ -479,7 +469,7 @@ export default {
       this.blocks = readableBlocks(
         blocks.fromCloud || stored ? blocks.value : savedList(TIME_BLOCK_STORAGE_KEY)
       );
-      this.todos = normalizePlannableTodos(todos.value);
+      this.todos = calendarTodos(todos.value);
       this.projects = normalizeTodoProjects(projects.value);
       this.daySums = currentDaySums(daySums.value);
       this.manualWork = normalizeManualWorkEntries(manualWork.value);

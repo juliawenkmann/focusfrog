@@ -4,6 +4,7 @@ import type { CalendarEntry } from '../../src/util/calendarEntries';
 import {
   durationLabel,
   calendarFilter,
+  calendarTodos,
   dayEvent,
   FILTER_BLOCKS,
   FILTER_DAYS_OFF,
@@ -19,6 +20,7 @@ import {
   overviewFilters,
   OverviewSources,
   overviewStats,
+  OverviewTodo,
   overviewTitle,
   pickKeyDates,
   rangeHolds,
@@ -31,7 +33,6 @@ import {
   workedMinutes,
   yearMonths,
 } from '../../src/util/calendarOverview';
-import type { PlannableTodo } from '../../src/util/todoPlanning';
 
 const block = (id: string, date: string, start: string, end: string, extra = {}): TimeBlock => ({
   id,
@@ -49,14 +50,15 @@ const block = (id: string, date: string, start: string, end: string, extra = {})
   updatedAt: '',
   ...extra,
 });
-const todo = (id: string, dueDate: string, extra = {}): PlannableTodo => ({
+const todo = (id: string, dueDate: string, extra = {}): OverviewTodo => ({
   id,
   title: id,
   projectId: '',
-  area: 'work',
   dueDate,
   dueTime: '',
   completed: false,
+  repeats: false,
+  doneAt: '',
   ...extra,
 });
 const at = (date: string, time: string) => moment(`${date} ${time}`, 'YYYY-MM-DD HH:mm').format();
@@ -82,6 +84,9 @@ const sources = (extra: Partial<OverviewSources> = {}): OverviewSources => ({
   calendars: [{ id: 'home', title: 'Home', color: '#22c55e', source: 'iCloud' }],
   hidden: [],
   holidays: new Set(),
+  // The Monday of the week most tests look at: everything in it is still to come.
+  todayKey: '2026-12-21',
+  startOfDay: '04:00',
   ...extra,
 });
 const titles = (items: { title: string }[]) => items.map(item => item.title);
@@ -178,13 +183,14 @@ describe('what is on a day', () => {
       })
     );
     const tuesday = days['2026-12-22'];
+    // All-day entries first, then by the clock; a todo that is only due comes last.
     expect(titles(tuesday.items)).toEqual([
-      'Buy gifts',
       'Visit',
       'Run',
       'Dentist',
       'Send draft',
       'Write',
+      'Buy gifts',
     ]);
     expect(tuesday.plannedMinutes).toBe(210);
     expect(tuesday.items.find(item => item.title === 'Write')).toMatchObject({
@@ -254,8 +260,8 @@ describe('what is on a day', () => {
     };
     const shown = (hidden: string[]) =>
       overviewDays(week, sources({ ...everything, hidden }))['2026-12-22'];
-    expect(titles(shown([]).items)).toEqual(['Anna', 'Thesis todo', 'Dentist', 'Write']);
-    expect(titles(shown([FILTER_BLOCKS]).items)).toEqual(['Anna', 'Thesis todo', 'Dentist']);
+    expect(titles(shown([]).items)).toEqual(['Anna', 'Dentist', 'Write', 'Thesis todo']);
+    expect(titles(shown([FILTER_BLOCKS]).items)).toEqual(['Anna', 'Dentist', 'Thesis todo']);
     expect(shown([FILTER_BLOCKS]).plannedMinutes).toBe(0);
     expect(titles(shown([FILTER_TODOS]).items)).toEqual(['Anna', 'Dentist', 'Write']);
     // Not the birthdays: everything but that calendar.
@@ -294,6 +300,98 @@ describe('what is on a day', () => {
       events: 2,
       todos: 2,
     });
+  });
+});
+
+describe('days gone by show what was done, days to come what is planned', () => {
+  // Wednesday is today: Monday and Tuesday are over.
+  const week = overviewDates('week', '2026-12-21');
+  const local = (date: string, time: string) =>
+    moment(`${date} ${time}`, 'YYYY-MM-DD HH:mm').toISOString();
+  const days = overviewDays(
+    week,
+    sources({
+      todayKey: '2026-12-23',
+      blocks: [block('Deep work', '2026-12-01', '09:00', '11:00', { repeat: 'daily' })],
+      todos: [
+        todo('Sent the draft', '2026-12-22', {
+          completed: true,
+          doneAt: local('2026-12-21', '16:40'),
+        }),
+        // Finished after midnight, before the day starts at 04:00: still Monday's.
+        todo('Late fix', '', { completed: true, doneAt: local('2026-12-22', '01:30') }),
+        // Due on Monday and never done: not something that was done.
+        todo('Overdue', '2026-12-21'),
+        // A routine: its last time shows as done, its next time is not a plan.
+        todo('Water plants', '2026-12-25', {
+          repeats: true,
+          doneAt: local('2026-12-22', '08:00'),
+        }),
+        todo('Done today', '2026-12-23', { completed: true, doneAt: local('2026-12-23', '10:15') }),
+        todo('Due today', '2026-12-23'),
+        todo('Book the train', '2026-12-26', { dueTime: '12:00' }),
+      ],
+      entries: [entry('Dentist', local('2026-12-21', '08:30'), local('2026-12-21', '09:00'))],
+    })
+  );
+  const on = (date: string) => days[date].items.map(item => `${item.title} (${item.time})`);
+
+  test('a day gone by: what was done, and no plans', () => {
+    expect(on('2026-12-21')).toEqual([
+      'Late fix (Done 01:30)',
+      'Dentist (08:30–09:00)',
+      'Sent the draft (Done 16:40)',
+    ]);
+    expect(on('2026-12-22')).toEqual(['Water plants (Done 08:00)']);
+    expect(days['2026-12-21'].plannedMinutes).toBe(0);
+    expect(days['2026-12-21'].items.filter(item => item.done)).toHaveLength(2);
+  });
+
+  test('today: the plans, what is due, and what is done already', () => {
+    expect(on('2026-12-23')).toEqual([
+      'Deep work (09:00–11:00)',
+      'Done today (Done 10:15)',
+      'Due today (Due)',
+    ]);
+    expect(days['2026-12-23'].plannedMinutes).toBe(120);
+  });
+
+  test('a day to come: plans and dated todos, but no routines', () => {
+    expect(on('2026-12-25')).toEqual(['Deep work (09:00–11:00)']);
+    expect(on('2026-12-26')).toEqual(['Deep work (09:00–11:00)', 'Book the train (Due 12:00)']);
+  });
+
+  test('the numbers tell done from due', () => {
+    expect(overviewStats(Object.values(days))).toMatchObject({ done: 4, todos: 2, blocks: 5 });
+  });
+
+  test('todos are read with when they were done and whether they repeat', () => {
+    const [once, routine, reopened] = calendarTodos([
+      {
+        id: 'a',
+        title: 'Once',
+        dueDate: '2026-12-22',
+        repeat: 'none',
+        completed: true,
+        completedAt: '2026-12-21T15:40:00.000Z',
+        lastCompletedAt: '2026-12-21T15:40:00.000Z',
+      },
+      {
+        id: 'b',
+        title: 'Routine',
+        dueDate: '2026-12-25',
+        repeat: 'weekly',
+        completed: false,
+        completedAt: '',
+        lastCompletedAt: '2026-12-18T07:00:00.000Z',
+      },
+      { id: 'c', title: 'Opened again', repeat: 'none', completed: false, lastCompletedAt: '' },
+      { title: 'no id' },
+    ]);
+    expect(once).toMatchObject({ repeats: false, doneAt: '2026-12-21T15:40:00.000Z' });
+    expect(routine).toMatchObject({ repeats: true, doneAt: '2026-12-18T07:00:00.000Z' });
+    expect(reopened).toMatchObject({ repeats: false, doneAt: '', dueDate: '' });
+    expect(calendarTodos('nothing')).toEqual([]);
   });
 });
 

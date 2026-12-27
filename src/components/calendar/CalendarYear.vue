@@ -169,11 +169,13 @@ export default {
       const event = events ? dayEvent(day) : null;
       const weekend = value.isoWeekday() >= 6;
       const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
-      const todos = day ? day.items.filter(item => item.kind === 'todo').length : 0;
+      // Only what is still to do gets a dot; what was done shows in the month and the week.
+      const todos = day ? day.items.filter(item => item.kind === 'todo' && !item.done).length : 0;
+      const done = day ? day.items.filter(item => item.done).length : 0;
       const allDay = day
         ? day.items.filter(item => item.kind === 'calendar' && item.allDay).map(item => item.title)
         : [];
-      const entries = day ? day.items.length - todos - allDay.length : 0;
+      const entries = day ? day.items.length - todos - done - allDay.length : 0;
       const isToday = date === this.today;
       const parts = [
         value.format('ddd, MMM D'),
@@ -184,6 +186,7 @@ export default {
         worked > 0 && `${durationLabel(worked)} worked`,
         entries > 0 && `${entries} ${entries === 1 ? 'entry' : 'entries'}`,
         todos > 0 && `${todos} ${todos === 1 ? 'todo' : 'todos'} due`,
+        done > 0 && `${done} ${done === 1 ? 'todo' : 'todos'} done`,
       ];
       return {
         date,

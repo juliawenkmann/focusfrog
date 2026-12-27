@@ -21,11 +21,11 @@ section.ovd(aria-live="polite" :aria-label="longDate")
     li.ovd-item(
       v-for="item in day.items"
       :key="item.key"
-      :class="'ovd-item--' + item.kind"
+      :class="['ovd-item--' + item.kind, { 'ovd-item--done': item.done }]"
       :style="{ '--item-color': item.color }"
     )
-      span.ovd-item-icon(:title="kindLabel(item.kind)")
-        icon(:name="kindIcon(item.kind)" scale="0.72")
+      span.ovd-item-icon(:title="kindLabel(item)")
+        icon(:name="kindIcon(item)" scale="0.72")
       span.ovd-item-body
         span.ovd-item-title {{ item.title }}
         span.ovd-item-meta
@@ -35,13 +35,14 @@ section.ovd(aria-live="polite" :aria-label="longDate")
 
   router-link.ovd-open(:to="{ path: '/time-blocking', query: { date: day.date } }")
     icon(name="calendar-week" scale="0.85")
-    span.ovd-open-text Plan this day
+    span.ovd-open-text {{ day.date < today ? 'Open in Time Blocking' : 'Plan this day' }}
     icon.ovd-open-arrow(name="chevron-right" scale="0.7")
 </template>
 
 <script lang="ts">
 import 'vue-awesome/icons/calendar';
 import 'vue-awesome/icons/calendar-week';
+import 'vue-awesome/icons/check';
 import 'vue-awesome/icons/chevron-right';
 import 'vue-awesome/icons/clock';
 import 'vue-awesome/icons/redo';
@@ -100,16 +101,16 @@ export default {
     },
     emptyText(): string {
       if (!this.loaded) return 'Loading…';
-      return this.day.date < this.today ? 'Nothing was planned.' : 'Nothing planned yet.';
+      return this.day.date < this.today ? 'Nothing on this day.' : 'Nothing planned yet.';
     },
   },
   methods: {
     duration: durationLabel,
-    kindLabel(kind: OverviewItemKind): string {
-      return KINDS[kind].label;
+    kindLabel(item: OverviewItem): string {
+      return item.done ? 'Todo done' : KINDS[item.kind].label;
     },
-    kindIcon(kind: OverviewItemKind): string {
-      return KINDS[kind].icon;
+    kindIcon(item: OverviewItem): string {
+      return item.done ? 'check' : KINDS[item.kind].icon;
     },
     meta(item: OverviewItem): string {
       return [item.time, item.source, item.location].filter(Boolean).join(' · ');

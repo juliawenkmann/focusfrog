@@ -35,7 +35,7 @@ div.ovm
           span.ovm-chip(
             v-for="item in cell.shown"
             :key="item.key"
-            :class="'ovm-chip--' + item.kind"
+            :class="['ovm-chip--' + item.kind, { 'ovm-chip--done': item.done }]"
             :style="{ '--item-color': item.color }"
           )
             span.ovm-chip-time(v-if="item.start") {{ item.start }}
@@ -121,7 +121,9 @@ export default {
         kind: item.kind,
         title: item.title,
         color: item.color,
-        start: item.allDay ? '' : minutesToTime(item.startMinute),
+        done: item.done,
+        // A todo that was done says so with its tick, not with a time.
+        start: item.allDay || item.done ? '' : minutesToTime(item.startMinute),
       }));
       const shown = items.length > this.maxChips ? items.slice(0, this.maxChips - 1) : items;
       const weekend = value.isoWeekday() >= 6;
@@ -341,7 +343,7 @@ export default {
   );
 }
 
-// A todo: a small box to tick, not a bar.
+// A todo: a small box to tick, not a bar. Ticked when it was done that day.
 .ovm-chip--todo {
   border-left: 0;
   background: transparent;
@@ -355,6 +357,15 @@ export default {
   border: 1.5px solid var(--item-color);
   border-radius: 3px;
   content: '';
+}
+
+.ovm-chip--done::before {
+  background: var(--item-color);
+  box-shadow: inset 0 0 0 1.5px var(--ov-panel-solid);
+}
+
+.ovm-chip--done .ovm-chip-title {
+  color: var(--ov-soft) !important;
 }
 
 .ovm-chip-time {
