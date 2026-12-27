@@ -16,23 +16,57 @@ export interface FlowerBackground {
   size?: string;
   repeat?: string;
   color?: string;
-  // The owner's own picture: kept on this Mac only (listed in .gitignore), never on GitHub.
+  // Not a picture made for FocusFrog (the owner's own, or one without a licence to share):
+  // kept on this Mac only (listed in .gitignore), never on GitHub.
   private?: boolean;
 }
 
+// Only the roses and the aurora gradient were made for FocusFrog; every other picture is
+// private.
 export const FLOWER_BACKGROUNDS: FlowerBackground[] = [
   { id: 'roses', url: '/focusfrog-flower-clean-bg-v2.webp', veil: 0.18, shade: 0.72 },
-  { id: 'waves', url: '/focusfrog-flower-bg-waves.webp', veil: 0.18, shade: 0.7 },
+  {
+    id: 'waves',
+    url: '/focusfrog-flower-bg-waves.webp',
+    veil: 0.18,
+    shade: 0.7,
+    private: true,
+  },
   {
     id: 'botanical-night',
     url: '/focusfrog-flower-bg-botanical-night.webp',
     veil: 0.56,
     shade: 0.25,
+    private: true,
   },
-  { id: 'monstera', url: '/focusfrog-flower-bg-monstera.webp', veil: 0.3, shade: 0.5 },
-  { id: 'smoke', url: '/focusfrog-flower-bg-smoke.webp', veil: 0.22, shade: 0.6 },
-  { id: 'pebbles', url: '/focusfrog-flower-bg-pebbles.webp', veil: 0.3, shade: 0.52 },
-  { id: 'peacock', url: '/focusfrog-flower-bg-peacock.webp', veil: 0.56, shade: 0.25 },
+  {
+    id: 'monstera',
+    url: '/focusfrog-flower-bg-monstera.webp',
+    veil: 0.3,
+    shade: 0.5,
+    private: true,
+  },
+  {
+    id: 'smoke',
+    url: '/focusfrog-flower-bg-smoke.webp',
+    veil: 0.22,
+    shade: 0.6,
+    private: true,
+  },
+  {
+    id: 'pebbles',
+    url: '/focusfrog-flower-bg-pebbles.webp',
+    veil: 0.3,
+    shade: 0.52,
+    private: true,
+  },
+  {
+    id: 'peacock',
+    url: '/focusfrog-flower-bg-peacock.webp',
+    veil: 0.56,
+    shade: 0.25,
+    private: true,
+  },
   { id: 'aurora', url: '/focusfrog-flower-bg-aurora.webp', veil: 0.42, shade: 0.4 },
   {
     id: 'frog-nouveau',

@@ -44,3 +44,17 @@ static/focusfrog-flower-bg-black-silk.webp
 static/focusfrog-flower-bg-great-wave.webp
 static/focusfrog-flower-bg-grande-jatte.webp
 static/focusfrog-flower-bg-dark-leaves.webp
+# Pictures without a licence to share: also kept on this Mac only.
+static/focusfrog-flower-bg-waves.webp
+static/focusfrog-flower-bg-botanical-night.webp
+static/focusfrog-flower-bg-monstera.webp
+static/focusfrog-flower-bg-smoke.webp
+static/focusfrog-flower-bg-pebbles.webp
+static/focusfrog-flower-bg-peacock.webp
+# Earlier flower pictures, no longer used by the app.
+static/focusfrog-flower-bg.png
+static/focusfrog-flower-chinoiserie-bg.webp
+static/focusfrog-flower-toile-bg.webp
+src/assets/focusfrog-flower-bg.png
+src/assets/focusfrog-flower-chinoiserie-bg.webp
+src/assets/focusfrog-flower-toile-bg.webp
