@@ -5,6 +5,14 @@ div.ov-page(:class="'ov-page--' + mode")
       h3.ov-title-text {{ title }}
       span.ov-subtitle {{ subtitle }}
     div.ov-toolbar
+      b-button.ov-add(
+        size="sm"
+        variant="primary"
+        title="Add a holiday, a day trip or an event (N)"
+        @click="openEditor()"
+      )
+        icon(name="plus" scale="0.75")
+        span.ov-add-text Add
       b-button-group(size="sm")
         b-button(
           variant="outline-secondary"
@@ -59,6 +67,9 @@ div.ov-page(:class="'ov-page--' + mode")
       ) {{ filter.alone ? 'all' : 'only' }}
     button.ov-filter-reset(v-if="hidden.length > 0" type="button" @click="showAll") Show all
 
+  p.ov-notice(v-if="deviceOnly" role="status")
+    | Your own entries are kept on this device only. Sign in (the profile, top right) to keep them everywhere.
+
   //- On a wide window the calendar reaches down to the window's edge.
   div.ov-layout(
     ref="layout"
@@ -72,6 +83,7 @@ div.ov-page(:class="'ov-page--' + mode")
         :days="days"
         :worked="worked"
         :shade="shade"
+        :photos="photos"
         :selected="selected"
         :today="todayKey"
         @select="select"
@@ -82,6 +94,7 @@ div.ov-page(:class="'ov-page--' + mode")
         v-else-if="mode === 'month'"
         :weeks="weeks"
         :days="days"
+        :photos="photos"
         :selected="selected"
         :today="todayKey"
         @select="select"
@@ -92,9 +105,11 @@ div.ov-page(:class="'ov-page--' + mode")
         :dates="dates"
         :days="days"
         :worked="worked"
+        :photos="photos"
         :selected="selected"
         :today="todayKey"
         @select="select"
+        @edit="openEditor"
       )
     //- The week shows everything on its days itself, and takes the whole width.
     aside.ov-side(v-if="mode !== 'week'" ref="side")
@@ -103,25 +118,50 @@ div.ov-page(:class="'ov-page--' + mode")
         :today="todayKey"
         :worked="worked[selected]"
         :loaded="loaded"
+        :events="events"
+        :photos="photos"
+        @edit="openEditor"
+        @add="openEditor()"
       )
 
   p.ov-hint(ref="hint")
     | {{ hint }}
     span.ov-hint-note(v-if="feedNote") {{ feedNote }}
     span.ov-hint-note(v-if="workedNote") {{ workedNote }}
+
+  calendar-event-form(
+    v-model="editorOpen"
+    :event="editing"
+    :date="selected"
+    :photo-url="editing && editing.photoId ? photos[editing.photoId] || '' : ''"
+    :can-photo="canPhoto"
+    :saving="saving"
+    :error="editorError"
+    @save="saveEvent"
+    @remove="removeEvent"
+  )
 </template>
 
 <script lang="ts">
 import 'vue-awesome/icons/chevron-left';
 import 'vue-awesome/icons/chevron-right';
+import 'vue-awesome/icons/plus';
 import moment from 'moment';
 import { mapState } from 'pinia';
 import CalendarDayPanel from '~/components/calendar/CalendarDayPanel.vue';
+import CalendarEventForm from '~/components/calendar/CalendarEventForm.vue';
 import CalendarMonth from '~/components/calendar/CalendarMonth.vue';
 import CalendarWeek from '~/components/calendar/CalendarWeek.vue';
 import CalendarYear from '~/components/calendar/CalendarYear.vue';
 import { useSettingsStore } from '~/stores/settings';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
+import {
+  calendarPhotos,
+  canKeepPhotos,
+  loadCalendarPhotos,
+  removeCalendarPhoto,
+  uploadCalendarPhoto,
+} from '~/sync/calendarPhotos';
 import type { TimeBlock } from '~/util/calendarBlocks';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
@@ -155,7 +195,20 @@ import {
 import { addDays } from '~/util/dayStrip';
 import { currentDaySums, DAY_SUMS_KEY } from '~/util/daySums';
 import type { DaySum } from '~/util/daySums';
-import { onStoredValueChange, peekStoredValue } from '~/util/focusfrogStorage';
+import {
+  loadStoredValue,
+  onStoredValueChange,
+  peekStoredValue,
+  saveStoredValue,
+} from '~/util/focusfrogStorage';
+import {
+  LIFE_EVENTS_KEY,
+  LifeEvent,
+  LifeEventKind,
+  mergeLifeEvents,
+  newLifeEventId,
+  normalizeLifeEvents,
+} from '~/util/lifeEvents';
 import {
   creditedHolidays,
   freeDayLabel,
@@ -181,6 +234,11 @@ const HIDDEN_STORAGE_KEY = 'focusfrog.calendar.hidden';
 // sidebar hides (this page starts with the same ones hidden).
 const TIME_BLOCK_STORAGE_KEY = 'focusfrog.timeBlocks.v1';
 const HIDDEN_CALENDARS_STORAGE_KEY = 'focusfrog.timeBlocks.hiddenCalendars';
+// This device's copy of the own entries, and whether it holds changes that neither the cloud
+// nor FocusFrog's server took (signed out on the hosted site): they are then kept, not
+// replaced, when the cloud's copy arrives.
+const LIFE_EVENTS_STORAGE_KEY = 'focusfrog.lifeEvents.v1';
+const LIFE_EVENTS_UNSENT_KEY = 'focusfrog.lifeEvents.unsent';
 // Below this the calendar is not stretched to the window's edge (the page scrolls).
 const MIN_FIT_HEIGHT = 380;
 // The Mac's calendar entries are asked for around the days in view, and again now and then.
@@ -224,6 +282,20 @@ const totalLabel = (minutes: number) =>
 // Narrower than this, the picked day's details sit under the calendar, not beside it.
 const isNarrow = () => window.matchMedia('(max-width: 991.98px)').matches;
 
+// What the form for an own entry hands over.
+interface EventDraft {
+  id: string;
+  title: string;
+  kind: LifeEventKind;
+  from: string;
+  to: string;
+  notes: string;
+  file: File | null;
+  removePhoto: boolean;
+}
+
+const sameEvents = (a: LifeEvent[], b: LifeEvent[]) => JSON.stringify(a) === JSON.stringify(b);
+
 function initialMode(): OverviewMode {
   const saved = readPreference(MODE_STORAGE_KEY);
   return isOverviewMode(saved) ? saved : 'month';
@@ -242,7 +314,13 @@ function initialHidden(): string[] {
 
 export default {
   name: 'Calendar',
-  components: { CalendarDayPanel, CalendarMonth, CalendarWeek, CalendarYear },
+  components: {
+    CalendarDayPanel,
+    CalendarEventForm,
+    CalendarMonth,
+    CalendarWeek,
+    CalendarYear,
+  },
   data() {
     return {
       mode: initialMode() as OverviewMode,
@@ -258,6 +336,15 @@ export default {
       daySums: {} as Record<string, DaySum>,
       manualWork: [] as ManualWorkEntry[],
       loaded: false,
+      // The owner's own entries (holidays, day trips), which this page keeps itself, and the
+      // form that adds or changes one.
+      events: [] as LifeEvent[],
+      deviceOnly: false,
+      editorOpen: false,
+      editing: null as LifeEvent | null,
+      editorError: '',
+      saving: false,
+      canPhoto: false,
       // The Mac's calendar entries (null: none here, as on a phone) and the days asked for.
       feed: null as CalendarFeed | null,
       feedRange: null as { from: string; to: string } | null,
@@ -296,6 +383,7 @@ export default {
     },
     days(): Record<string, OverviewDay> {
       return overviewDays(this.dates, {
+        events: this.events,
         blocks: this.blocks,
         todos: this.todos,
         projects: this.projects,
@@ -308,6 +396,13 @@ export default {
         todayKey: this.todayKey,
         startOfDay: this.startOfDay,
       });
+    },
+    // The photos of the own entries that have arrived: a url for each photo id.
+    photos(): Record<string, string> {
+      return calendarPhotos.urls;
+    },
+    photoIds(): string[] {
+      return (this.events as LifeEvent[]).map(event => event.photoId).filter(Boolean);
     },
     filters(): OverviewFilter[] {
       return overviewFilters(this.feed ? this.feed.calendars : []);
@@ -359,6 +454,7 @@ export default {
       const count = (n: number, one: string, many: string, tone: string) =>
         n > 0 ? [{ label: n === 1 ? one : many, value: String(n), tone }] : [];
       const tiles = [
+        ...count(stats.own, 'Own entry', 'Own entries', 'life'),
         ...count(stats.daysOff, 'Day off', 'Days off', 'off'),
         ...count(stats.events, 'Calendar entry', 'Calendar entries', 'event'),
         ...(stats.plannedMinutes > 0
@@ -388,7 +484,7 @@ export default {
       return rangeHolds(this.mode, this.selected, this.todayKey);
     },
     hint(): string {
-      const keys = '← → to browse, T for today, Y M W to switch';
+      const keys = '← → to browse, T for today, Y M W to switch, N for a new entry';
       if (this.mode === 'week') return `Everything on each day, in order · ${keys}`;
       const zoom =
         this.mode === 'year' ? 'a month’s name to open it' : 'a week number to open that week';
@@ -418,6 +514,9 @@ export default {
     dates() {
       void this.loadFeed();
     },
+    photoIds(ids: string[]) {
+      loadCalendarPhotos(ids);
+    },
   },
   mounted() {
     void this.loadSources();
@@ -433,6 +532,12 @@ export default {
         onStoredValueChange(key, () => void this.loadSources())
       );
     }
+    void this.loadEvents();
+    this.$once(
+      'hook:beforeDestroy',
+      // Added or changed on another device (or the first copy after signing in).
+      onStoredValueChange(LIFE_EVENTS_KEY, value => this.applyEvents(value, true))
+    );
     void this.loadFeed(true);
     this.feedTimer = window.setInterval(() => void this.loadFeed(true), FEED_REFRESH_MS);
     this.todayTimer = window.setInterval(() => {
@@ -474,6 +579,96 @@ export default {
       this.daySums = currentDaySums(daySums.value);
       this.manualWork = normalizeManualWorkEntries(manualWork.value);
       this.loaded = true;
+    },
+    async loadEvents() {
+      const stored = await loadStoredValue(LIFE_EVENTS_KEY);
+      this.applyEvents(stored.value, stored.fromCloud);
+    },
+    // The cloud's copy replaces this device's, so that an entry deleted elsewhere does not
+    // come back. Without the cloud, or while this device holds changes nothing took, the two
+    // are put together and nothing is dropped.
+    applyEvents(value: unknown, fromCloud: boolean) {
+      const stored = normalizeLifeEvents(value);
+      const unsent = readPreference(LIFE_EVENTS_UNSENT_KEY) === '1';
+      const events =
+        fromCloud && !unsent
+          ? stored
+          : mergeLifeEvents(normalizeLifeEvents(savedList(LIFE_EVENTS_STORAGE_KEY)), stored);
+      if (!sameEvents(events, this.events)) this.events = events;
+      // On the Mac the server keeps a copy of what the cloud has; and what only this device
+      // had is sent now.
+      if (fromCloud || !sameEvents(events, stored)) void this.saveEvents();
+      else writePreference(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(events));
+    },
+    // Resolves to whether the cloud or FocusFrog's server took the entries.
+    async saveEvents(): Promise<boolean> {
+      writePreference(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(this.events));
+      const kept = await saveStoredValue(LIFE_EVENTS_KEY, this.events);
+      writePreference(LIFE_EVENTS_UNSENT_KEY, kept ? '' : '1');
+      this.deviceOnly = !kept && this.events.length > 0;
+      return kept;
+    },
+    // Opens the form: for the entry with this id, or for a new one on the picked day.
+    openEditor(id = '') {
+      const known = (this.events as LifeEvent[]).find(event => event.id === id) || null;
+      if (id && !known) return;
+      this.editing = known;
+      this.editorError = '';
+      this.canPhoto = canKeepPhotos();
+      this.editorOpen = true;
+    },
+    // The photo first: without it the entry would point at nothing. The photo it replaces
+    // goes last, when the entry no longer needs it.
+    async saveEvent(draft: EventDraft) {
+      if (this.saving) return;
+      this.saving = true;
+      this.editorError = '';
+      try {
+        const known = (this.events as LifeEvent[]).find(event => event.id === draft.id);
+        const before = known ? known.photoId : '';
+        let photoId = before;
+        if (draft.file) photoId = await uploadCalendarPhoto(draft.file);
+        else if (draft.removePhoto) photoId = '';
+        const now = new Date().toISOString();
+        const event: LifeEvent = {
+          id: known ? known.id : newLifeEventId(),
+          title: draft.title,
+          kind: draft.kind,
+          from: draft.from,
+          to: draft.to,
+          photoId,
+          notes: draft.notes,
+          createdAt: known ? known.createdAt : now,
+          updatedAt: now,
+        };
+        this.events = normalizeLifeEvents([
+          ...(this.events as LifeEvent[]).filter(each => each.id !== event.id),
+          event,
+        ]);
+        await this.saveEvents();
+        if (before && before !== photoId) void removeCalendarPhoto(before);
+        this.editorOpen = false;
+        // The calendar goes to the entry, unless the picked day is one of its days.
+        if (this.selected < event.from || this.selected > event.to) this.selected = event.from;
+      } catch (error) {
+        this.editorError =
+          error instanceof Error ? error.message : 'FocusFrog could not save this entry.';
+      } finally {
+        this.saving = false;
+      }
+    },
+    async removeEvent(id: string) {
+      const known = (this.events as LifeEvent[]).find(event => event.id === id);
+      if (!known || this.saving) return;
+      this.saving = true;
+      try {
+        this.events = (this.events as LifeEvent[]).filter(event => event.id !== id);
+        await this.saveEvents();
+        if (known.photoId) void removeCalendarPhoto(known.photoId);
+        this.editorOpen = false;
+      } finally {
+        this.saving = false;
+      }
     },
     // Asked for when the page opens, now and then, when the window comes back, and when the
     // days in view leave what was asked for.
@@ -580,6 +775,8 @@ export default {
       this.setMode('week');
     },
     handleKeydown(event: KeyboardEvent) {
+      // The form is open: its keys are its own.
+      if (this.editorOpen) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -593,6 +790,7 @@ export default {
       if (key === 'arrowleft') this.shift(-1);
       else if (key === 'arrowright') this.shift(1);
       else if (key === 't') this.goToday();
+      else if (key === 'n') this.openEditor();
       else if (modes[key]) this.setMode(modes[key]);
       else return;
       event.preventDefault();
@@ -628,6 +826,10 @@ export default {
   --ov-off: #b45309;
   --ov-off-soft: rgba(245, 158, 11, 0.14);
   --ov-todo: #7c3aed;
+  // The owner's own entries (the Holiday's colour, see util/lifeEvents.ts).
+  --ov-life: #0ea5e9;
+  // Text on the accent colour.
+  --ov-accent-on: #ffffff;
   // Time that is planned is blue, time that was worked green (as on the Hours page).
   --ov-plan: #2563eb;
   --ov-plan-ink: #1d4ed8;
@@ -687,6 +889,7 @@ html[data-dashboard-theme='contrast'] .ov-page {
   --ov-accent: #34d399;
   --ov-accent-ink: #6ee7b7;
   --ov-accent-soft: rgba(52, 211, 153, 0.16);
+  --ov-accent-on: #052e1b;
   --ov-today-ink: #f9a8d4;
   --ov-off: #fbbf24;
   --ov-off-soft: rgba(245, 158, 11, 0.18);
@@ -758,6 +961,27 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
   gap: 0.5rem;
 }
 
+// Adds an own entry: the one thing to do here, so it has the page's own colour.
+.ov-add.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-color: var(--ov-accent);
+  background: var(--ov-accent);
+  color: var(--ov-accent-on) !important;
+  font-weight: 750;
+}
+
+.ov-add.btn:hover,
+.ov-add.btn:focus-visible {
+  border-color: var(--ov-accent-ink);
+  background: var(--ov-accent-ink);
+}
+
+.ov-add-text {
+  color: inherit !important;
+}
+
 // What the days in view add up to.
 .ov-stats {
   display: flex;
@@ -800,6 +1024,10 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
 
 .ov-stat--off {
   --stat-color: var(--ov-off);
+}
+
+.ov-stat--life {
+  --stat-color: var(--ov-life);
 }
 
 .ov-stat-value {
@@ -907,6 +1135,17 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
 .ov-filter-reset:hover,
 .ov-filter-reset:focus-visible {
   background: var(--ov-accent-soft);
+}
+
+.ov-notice {
+  margin: -0.25rem 0 0.85rem;
+  padding: 0.4rem 0.7rem;
+  border-left: 3px solid var(--ov-off);
+  border-radius: 8px;
+  background: var(--ov-off-soft);
+  color: var(--ov-ink) !important;
+  font-size: 0.8rem;
+  font-weight: 650;
 }
 
 .ov-layout {

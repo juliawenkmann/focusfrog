@@ -164,6 +164,34 @@ describe('item documents', () => {
     );
   });
 
+  test('own calendar entries (a holiday, a day trip) sync like todos', async () => {
+    const trip = {
+      id: 'life-1',
+      title: 'Lake Garda',
+      kind: 'holiday',
+      from: '2027-08-03',
+      to: '2027-08-14',
+      photoId: '',
+      notes: '',
+      createdAt: '2026-12-27T10:00:00.000Z',
+      updatedAt: '2026-12-27T10:00:00.000Z',
+    };
+    await assertSucceeds(
+      setDoc(ownerDoc('lifeEvents', 'life-1'), todoDoc('life-1', { item: trip }))
+    );
+    // Still only the owner's own, and still only known collections.
+    const stranger = env
+      .authenticatedContext('stranger-uid', { email: 'someone@example.com' })
+      .firestore();
+    await assertFails(
+      setDoc(
+        doc(stranger, 'users', OWNER_UID, 'lifeEvents', 'life-1'),
+        todoDoc('life-1', { item: trip })
+      )
+    );
+    await assertFails(setDoc(ownerDoc('diary', 'life-1'), todoDoc('life-1', { item: trip })));
+  });
+
   test('the owner can delete documents', async () => {
     await seed(['users', OWNER_UID, 'todos', 'todo-1'], todoDoc());
     await assertSucceeds(deleteDoc(ownerDoc('todos', 'todo-1')));

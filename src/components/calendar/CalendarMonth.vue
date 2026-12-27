@@ -10,6 +10,15 @@ div.ovm
     ) {{ name }}
   div.ovm-body(ref="body")
     div.ovm-week(v-for="week in rows" :key="week.start")
+      //- An own entry is one band across its days in the week: its photo, or its colour.
+      div.ovm-band(
+        v-for="band in week.bands"
+        :key="band.key"
+        :class="{ 'ovm-band--photo': band.photo }"
+        :style="band.style"
+        aria-hidden="true"
+      )
+        span.ovm-band-title {{ band.title }}
       button.ovm-weeknumber(
         type="button"
         :title="'Open week ' + week.week"
@@ -17,10 +26,11 @@ div.ovm
         @click="$emit('open-week', week.start)"
       ) {{ week.week }}
       button.ovm-day(
-        v-for="cell in week.cells"
+        v-for="(cell, index) in week.cells"
         :key="cell.date"
         type="button"
         :class="cell.classes"
+        :style="{ gridColumn: index + 2 }"
         :aria-label="cell.label"
         :aria-current="cell.isToday ? 'date' : null"
         :aria-pressed="cell.date === selected ? 'true' : 'false'"
@@ -35,7 +45,7 @@ div.ovm
           span.ovm-chip(
             v-for="item in cell.shown"
             :key="item.key"
-            :class="['ovm-chip--' + item.kind, { 'ovm-chip--done': item.done }]"
+            :class="['ovm-chip--' + item.kind, { 'ovm-chip--done': item.done, 'ovm-chip--band': item.banded }]"
             :style="{ '--item-color': item.color }"
           )
             span.ovm-chip-time(v-if="item.start") {{ item.start }}
@@ -54,7 +64,17 @@ div.ovm
 import moment from 'moment';
 import type { PropType } from 'vue';
 import { minutesToTime } from '~/util/calendarBlocks';
-import { durationLabel, MonthWeek, OverviewDay } from '~/util/calendarOverview';
+import {
+  durationLabel,
+  LifeBand,
+  lifeBands,
+  MonthWeek,
+  OverviewDay,
+} from '~/util/calendarOverview';
+
+// Over a photo, so that the day numbers and the entry's name stay readable.
+const PHOTO_SHADE =
+  'linear-gradient(rgba(15, 23, 42, 0.36), rgba(15, 23, 42, 0.08) 45%, rgba(15, 23, 42, 0.3))';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 // A day shows as many things as it has room for (at least two), or one fewer and how many
@@ -70,6 +90,8 @@ export default {
   props: {
     weeks: { type: Array as PropType<MonthWeek[]>, required: true },
     days: { type: Object as PropType<Record<string, OverviewDay>>, required: true },
+    // The photos of the own entries that have arrived: a url for each photo id.
+    photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
     today: { type: String, required: true },
   },
@@ -83,11 +105,30 @@ export default {
   },
   computed: {
     rows() {
-      return (this.weeks as MonthWeek[]).map(week => ({
-        week: week.week,
-        start: week.start,
-        cells: week.days.map(cell => this.cell(cell.date, cell.inMonth)),
-      }));
+      return (this.weeks as MonthWeek[]).map(week => {
+        const bands = lifeBands(
+          week.days.map(cell => cell.date),
+          this.days
+        ).map(band => ({ ...band, photo: band.photoId ? this.photos[band.photoId] || '' : '' }));
+        const bandOf = (index: number) =>
+          bands.find(band => band.from <= index && index <= band.to) || null;
+        return {
+          week: week.week,
+          start: week.start,
+          bands: bands.map(band => ({
+            key: band.key,
+            title: band.title,
+            photo: band.photo,
+            style: {
+              // The first column holds the week's number.
+              gridColumn: `${band.from + 2} / ${band.to + 3}`,
+              '--band-color': band.color,
+              ...(band.photo ? { backgroundImage: `${PHOTO_SHADE}, url("${band.photo}")` } : null),
+            },
+          })),
+          cells: week.days.map((cell, index) => this.cell(cell.date, cell.inMonth, bandOf(index))),
+        };
+      });
     },
   },
   mounted() {
@@ -113,18 +154,23 @@ export default {
       const chips = Math.max(MIN_CHIPS, room);
       if (chips !== this.maxChips) this.maxChips = chips;
     },
-    cell(date: string, inMonth: boolean) {
+    cell(date: string, inMonth: boolean, band: (LifeBand & { photo: string }) | null) {
       const day = this.days[date] as OverviewDay | undefined;
       const value = moment(date, DATE_FORMAT);
-      const items = (day ? day.items : []).map(item => ({
-        key: item.key,
-        kind: item.kind,
-        title: item.title,
-        color: item.color,
-        done: item.done,
-        // A todo that was done says so with its tick, not with a time.
-        start: item.allDay || item.done ? '' : minutesToTime(item.startMinute),
-      }));
+      const items = (day ? day.items : [])
+        .map(item => ({
+          key: item.key,
+          kind: item.kind,
+          title: item.title,
+          color: item.color,
+          done: item.done,
+          // The entry the day's band shows: it keeps its line (the band's name is drawn
+          // there, across the days), so it comes first.
+          banded: Boolean(band && item.kind === 'life' && item.ref === band.ref),
+          // A todo that was done says so with its tick, not with a time.
+          start: item.allDay || item.done ? '' : minutesToTime(item.startMinute),
+        }))
+        .sort((a, b) => Number(b.banded) - Number(a.banded));
       const shown = items.length > this.maxChips ? items.slice(0, this.maxChips - 1) : items;
       const weekend = value.isoWeekday() >= 6;
       const isToday = date === this.today;
@@ -148,6 +194,8 @@ export default {
           'ovm-day--selected': date === this.selected,
           'ovm-day--weekend': weekend,
           'ovm-day--off': off,
+          'ovm-day--band': Boolean(band),
+          'ovm-day--photo': Boolean(band && band.photo),
         },
       };
     },
@@ -206,6 +254,8 @@ export default {
 }
 
 .ovm-weeknumber {
+  grid-row: 1;
+  grid-column: 1;
   padding: 0.5rem 0 0;
   border: 0;
   background: transparent;
@@ -221,8 +271,52 @@ export default {
   color: var(--ov-accent-ink) !important;
 }
 
+// An own entry's band lies under its days: the days are see-through there.
+.ovm-band {
+  position: relative;
+  z-index: 0;
+  grid-row: 1;
+  min-width: 0;
+  margin: 2px 1px 2px 2px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--band-color) 34%, var(--ov-tint-base)),
+    color-mix(in srgb, var(--band-color) 16%, var(--ov-tint-base))
+  );
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+}
+
+// Its name, on the line its days keep free for it (under the day's number).
+.ovm-band-title {
+  position: absolute;
+  top: calc(2.2rem - 2px);
+  left: 0.3rem;
+  max-width: calc(100% - 0.6rem);
+  padding: 0.08rem 0.45rem;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--band-color);
+  color: #ffffff !important;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ovm-band--photo .ovm-band-title {
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(3px);
+}
+
 .ovm-day {
   position: relative;
+  z-index: 1;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -242,6 +336,11 @@ export default {
 
 .ovm-day--off {
   background: var(--ov-off-soft);
+}
+
+.ovm-day--band {
+  border-left-color: transparent;
+  background: transparent;
 }
 
 .ovm-day:hover {
@@ -315,6 +414,19 @@ export default {
   color: var(--ov-muted) !important;
 }
 
+// On a photo: light words with a shadow.
+.ovm-day--photo .ovm-day-number,
+.ovm-day--photo .ovm-day-off,
+.ovm-day--photo .ovm-day-load,
+.ovm-day--photo .ovm-more {
+  color: #ffffff !important;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.75);
+}
+
+.ovm-day--photo.ovm-day--outside .ovm-day-number {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
 .ovm-chips {
   display: flex;
   flex-direction: column;
@@ -341,6 +453,16 @@ export default {
     color-mix(in srgb, var(--item-color) var(--ov-tint), var(--ov-tint-base)) 0 6px,
     color-mix(in srgb, var(--item-color) var(--ov-tint-low), var(--ov-tint-base)) 6px 12px
   );
+}
+
+// The line the band's name is drawn on.
+.ovm-chip.ovm-chip--band {
+  visibility: hidden;
+}
+
+// On a photo the other things of the day get solid ground.
+.ovm-day--photo .ovm-chip {
+  background: color-mix(in srgb, var(--item-color) 16%, var(--ov-panel-solid));
 }
 
 // A todo: a small box to tick, not a bar. Ticked when it was done that day.
@@ -454,7 +576,8 @@ export default {
 
   .ovm-chips,
   .ovm-day-off,
-  .ovm-day-load {
+  .ovm-day-load,
+  .ovm-band-title {
     display: none;
   }
 

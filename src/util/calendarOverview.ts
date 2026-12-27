@@ -1,5 +1,6 @@
 // The Calendar page: a year, a month or a week at a glance. What is on a day comes from the
-// Mac's calendars, Feiertage and holidays, the time blocks, and the todos. Days gone by show
+// owner's own entries (holidays, day trips), the Mac's calendars, Feiertage and holidays,
+// the time blocks, and the todos. Days gone by show
 // what was done (the todos finished that day), not what was planned; days to come show the
 // plans. The page only reads them. Pure functions, so the rules can be tested on their own.
 import moment from 'moment';
@@ -19,6 +20,7 @@ import {
   CalendarInfo,
   timedCalendarOccurrences,
 } from '~/util/calendarEntries';
+import { LifeEvent, lifeEventKind } from '~/util/lifeEvents';
 import { feiertage } from '~/util/timeOff';
 import { blockProjectId } from '~/util/todoPlanning';
 import { INBOX_PROJECT_COLOR, TodoProject } from '~/util/todoProjects';
@@ -196,7 +198,8 @@ export function calendarTodos(value: unknown): OverviewTodo[] {
     });
 }
 
-export type OverviewItemKind = 'block' | 'calendar' | 'todo';
+// life: one of the owner's own entries (util/lifeEvents.ts).
+export type OverviewItemKind = 'life' | 'block' | 'calendar' | 'todo';
 
 export interface OverviewItem {
   key: string;
@@ -221,6 +224,8 @@ export interface OverviewItem {
   spanDays: number;
   // A todo that was finished on this day (not one that is due).
   done: boolean;
+  // An own entry's photo ('' for none, and for everything else).
+  photoId: string;
 }
 
 export interface OverviewDay {
@@ -234,6 +239,8 @@ export interface OverviewDay {
 }
 
 export interface OverviewSources {
+  // The owner's own entries.
+  events: LifeEvent[];
   blocks: TimeBlock[];
   todos: OverviewTodo[];
   projects: TodoProject[];
@@ -250,6 +257,7 @@ export interface OverviewSources {
 
 /* Filters: what the page shows */
 
+export const FILTER_LIFE = 'life';
 export const FILTER_BLOCKS = 'blocks';
 export const FILTER_TODOS = 'todos';
 // Feiertage and holidays.
@@ -264,13 +272,19 @@ export interface OverviewFilter {
   hint: string;
 }
 
-// The switches above the calendar: time blocks, todos, days off, and one for each of the
-// Mac's calendars (so birthdays can be hidden, or shown alone). Two calendars with the
+// The switches above the calendar: own entries, time blocks, todos, days off, and one for
+// each of the Mac's calendars (so birthdays can be hidden, or shown alone). Two calendars with the
 // same name are told apart by where they come from.
 export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
   const titles = new Map<string, number>();
   calendars.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
   return [
+    {
+      key: FILTER_LIFE,
+      label: 'Holidays and trips',
+      color: '#0ea5e9',
+      hint: 'What you added here yourself',
+    },
     { key: FILTER_BLOCKS, label: 'Time blocks', color: '#2563eb', hint: 'From Time Blocking' },
     { key: FILTER_TODOS, label: 'Todos', color: '#7c3aed', hint: 'Done, and due on a day' },
     { key: FILTER_DAYS_OFF, label: 'Days off', color: '#d97706', hint: 'Feiertage and holidays' },
@@ -307,9 +321,11 @@ export function knownHidden(hidden: string[], filters: OverviewFilter[], calenda
 
 const range = (start: number, end: number) => `${minutesToTime(start)}–${minutesToTime(end)}`;
 
-// All-day entries first, then by time; a todo that is only due that day comes last.
+// Own entries first, then the other all-day ones, then by time; a todo that is only due that
+// day comes last.
 function byTime(a: OverviewItem, b: OverviewItem): number {
-  const place = (item: OverviewItem) => (!item.allDay ? 1 : item.kind === 'todo' ? 2 : 0);
+  const place = (item: OverviewItem) =>
+    item.kind === 'life' ? -1 : !item.allDay ? 1 : item.kind === 'todo' ? 2 : 0;
   if (place(a) !== place(b)) return place(a) - place(b);
   return (
     a.startMinute - b.startMinute || a.endMinute - b.endMinute || a.title.localeCompare(b.title)
@@ -332,6 +348,36 @@ export function overviewDays(
       feiertag: (daysOff && feiertage(Number(date.slice(0, 4)))[date]) || '',
       holiday: daysOff && sources.holidays.has(date),
     };
+  });
+
+  // The owner's own entries, on each of their days.
+  (hidden.has(FILTER_LIFE) ? [] : sources.events).forEach(event => {
+    const kind = lifeEventKind(event.kind);
+    const spanDays = day(event.to).diff(day(event.from), 'days') + 1;
+    dates.forEach(date => {
+      if (date < event.from || date > event.to) return;
+      days[date].items.push({
+        key: `life:${event.id}@${date}`,
+        kind: 'life',
+        title: event.title,
+        color: kind.color,
+        allDay: true,
+        startMinute: -1,
+        endMinute: -1,
+        time:
+          spanDays === 1
+            ? 'All day'
+            : `Day ${day(date).diff(day(event.from), 'days') + 1} of ${spanDays}`,
+        source: kind.label,
+        location: '',
+        repeating: false,
+        ref: event.id,
+        filter: FILTER_LIFE,
+        spanDays,
+        done: false,
+        photoId: event.photoId,
+      });
+    });
   });
 
   const projects = new Map(sources.projects.map(project => [project.id, project]));
@@ -367,6 +413,7 @@ export function overviewDays(
         filter: FILTER_BLOCKS,
         spanDays: 1,
         done: false,
+        photoId: '',
       });
     });
   });
@@ -382,6 +429,7 @@ export function overviewDays(
       filter: calendarFilter(entry.calendarId),
       spanDays: entry.allDay ? Math.max(1, day(entry.end).diff(day(entry.start), 'days')) : 1,
       done: false,
+      photoId: '',
       key: `calendar:${entry.id}@${date}`,
       kind: 'calendar',
       title: entry.title || 'Busy',
@@ -420,6 +468,7 @@ export function overviewDays(
       ref: todo.id,
       filter: FILTER_TODOS,
       spanDays: 1,
+      photoId: '',
     };
     const finished = todo.doneAt ? moment(todo.doneAt) : null;
     if (finished && finished.isValid()) {
@@ -458,12 +507,16 @@ export function overviewDays(
 
 /* Planning the year: what a day stands for, and the dates of a month worth knowing */
 
-// The all-day calendar entry that gives a day its colour in the year. The longest one wins:
-// a trip matters more than a birthday on one of its days.
+const isAllDayEntry = (item: OverviewItem) =>
+  item.kind === 'life' || (item.kind === 'calendar' && item.allDay);
+
+// What gives a day its colour in the year: an own entry before the Mac's calendars, and of
+// those the longest (a trip matters more than a birthday on one of its days).
 export function dayEvent(of: OverviewDay | undefined): OverviewItem | null {
-  const events = (of ? of.items : []).filter(item => item.kind === 'calendar' && item.allDay);
+  const events = (of ? of.items : []).filter(isAllDayEntry);
   if (events.length === 0) return null;
-  return events.reduce((best, item) => (item.spanDays > best.spanDays ? item : best));
+  const weight = (item: OverviewItem) => (item.kind === 'life' ? 100000 : 0) + item.spanDays;
+  return events.reduce((best, item) => (weight(item) > weight(best) ? item : best));
 }
 
 export interface KeyDate {
@@ -472,16 +525,60 @@ export interface KeyDate {
   from: string;
   to: string;
   title: string;
-  kind: 'event' | 'holiday' | 'feiertag';
-  // An entry's calendar colour; days off have their own (see the page's styles).
+  // life: an own entry. event: one of the Mac's calendars.
+  kind: 'life' | 'event' | 'holiday' | 'feiertag';
+  // An entry's colour; days off have their own (see the page's styles).
   color: string;
+  // An own entry's photo, '' otherwise.
+  photoId: string;
+}
+
+// An own entry drawn as one band across the days it has in a row of days (a week).
+export interface LifeBand {
+  key: string;
+  // The entry's id.
+  ref: string;
+  title: string;
+  // Its kind: Holiday, Day trip, Event.
+  source: string;
+  color: string;
+  photoId: string;
+  // The places of its first and last day in the row (from 0), both included.
+  from: number;
+  to: number;
+}
+
+// The bands of a row of days. A day has one band: where own entries overlap, the longer one
+// (the others stay in the day's list).
+export function lifeBands(dates: string[], days: Record<string, OverviewDay>): LifeBand[] {
+  const bands: LifeBand[] = [];
+  dates.forEach((date, index) => {
+    const own = (days[date] ? days[date].items : []).filter(item => item.kind === 'life');
+    if (own.length === 0) return;
+    const longest = own.reduce((best, item) => (item.spanDays > best.spanDays ? item : best));
+    const last = bands[bands.length - 1];
+    if (last && last.ref === longest.ref && last.to === index - 1) last.to = index;
+    else {
+      bands.push({
+        key: `${longest.ref}@${date}`,
+        ref: longest.ref,
+        title: longest.title,
+        source: longest.source,
+        color: longest.color,
+        photoId: longest.photoId,
+        from: index,
+        to: index,
+      });
+    }
+  });
+  return bands;
 }
 
 const sameName = (a: string, b: string) =>
   Boolean(a) && a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
-// The dates of the month `first` starts: each all-day calendar entry once, however long it
-// lasts; Feiertage on workdays; and holidays, days in a row as one (a weekend or Feiertag
+// The dates of the month `first` starts: each own entry and each all-day calendar entry once,
+// however long it lasts; Feiertage on workdays; and holidays, days in a row as one (a weekend or Feiertag
 // between them does not split them).
 export function monthKeyDates(first: string, days: Record<string, OverviewDay>): KeyDate[] {
   const start = day(first).startOf('month');
@@ -502,7 +599,7 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
     if (!each) return;
     const weekend = day(date).isoWeekday() >= 6;
     each.items.forEach(item => {
-      if (item.kind !== 'calendar' || !item.allDay) return;
+      if (!isAllDayEntry(item)) return;
       // A calendar of public holidays names the Feiertag again: once is enough. (On a
       // weekend the Feiertag is not listed itself, so the entry stays.)
       if (item.spanDays === 1 && !weekend && sameName(item.title, each.feiertag)) return;
@@ -510,12 +607,13 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
       if (known) known.to = date;
       else {
         events.set(item.ref, {
-          key: `event:${item.ref}`,
+          key: `${item.kind}:${item.ref}`,
           from: date,
           to: date,
           title: item.title,
-          kind: 'event',
+          kind: item.kind === 'life' ? 'life' : 'event',
           color: item.color,
+          photoId: item.photoId,
         });
       }
     });
@@ -527,9 +625,12 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
         title: each.feiertag,
         kind: 'feiertag',
         color: '',
+        photoId: '',
       });
     }
-    if (each.holiday) {
+    // A day off that is part of an own entry is named by that entry.
+    const named = each.items.some(item => item.kind === 'life');
+    if (each.holiday && !named) {
       if (holiday) holiday.to = date;
       else {
         holiday = {
@@ -539,10 +640,11 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
           title: '',
           kind: 'holiday',
           color: '',
+          photoId: '',
         };
       }
       holidayDays += 1;
-    } else if (!weekend && !each.feiertag) {
+    } else if (named || (!weekend && !each.feiertag)) {
       closeHoliday();
     }
   });
@@ -553,14 +655,21 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
   );
 }
 
-// The dates a month names when it has more than there is room for: holidays first, then
+// The dates a month names when it has more than there is room for: own entries and holidays
+// first, then
 // what lasts longest (a trip), then Feiertage, then single days. They are named in the
 // order of the calendar; `more` is how many were left out.
 export function pickKeyDates(dates: KeyDate[], room: number): { shown: KeyDate[]; more: number } {
   if (dates.length <= room) return { shown: dates, more: 0 };
   const lasts = (date: KeyDate) => day(date.to).diff(day(date.from), 'days') + 1;
   const rank = (date: KeyDate) =>
-    date.kind === 'holiday' ? 0 : lasts(date) > 1 ? 1 : date.kind === 'feiertag' ? 2 : 3;
+    date.kind === 'life' || date.kind === 'holiday'
+      ? 0
+      : lasts(date) > 1
+      ? 1
+      : date.kind === 'feiertag'
+      ? 2
+      : 3;
   const picked = new Set(
     dates
       .map((date, index) => ({ date, index }))
@@ -585,6 +694,8 @@ export function keyDateDays(date: Pick<KeyDate, 'from' | 'to'>): string {
 export interface OverviewStats {
   plannedMinutes: number;
   blocks: number;
+  // Own entries (each once, however long), and entries of the Mac's calendars.
+  own: number;
   events: number;
   // Todos due, and todos done.
   todos: number;
@@ -597,16 +708,19 @@ export function overviewStats(days: OverviewDay[]): OverviewStats {
   const stats: OverviewStats = {
     plannedMinutes: 0,
     blocks: 0,
+    own: 0,
     events: 0,
     todos: 0,
     done: 0,
     daysOff: 0,
   };
   const todos = new Set<string>();
+  const own = new Set<string>();
   days.forEach(each => {
     stats.plannedMinutes += each.plannedMinutes;
     each.items.forEach(item => {
-      if (item.kind === 'block') stats.blocks += 1;
+      if (item.kind === 'life') own.add(item.ref);
+      else if (item.kind === 'block') stats.blocks += 1;
       else if (item.kind === 'calendar') stats.events += 1;
       else if (item.done) stats.done += 1;
       else todos.add(item.key);
@@ -615,6 +729,7 @@ export function overviewStats(days: OverviewDay[]): OverviewStats {
     if (each.holiday || (each.feiertag && weekday)) stats.daysOff += 1;
   });
   stats.todos = todos.size;
+  stats.own = own.size;
   return stats;
 }
 

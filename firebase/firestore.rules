@@ -25,12 +25,12 @@ service cloud.firestore {
       return value is number && value >= 0 && value <= 100000000;
     }
 
-    // One todo, project, time block, manual work entry or dream:
+    // One todo, project, time block, manual work entry, dream or own calendar entry:
     // { item, updatedAt, deletedAt, device, position? }. Deletes are kept as
     // tombstones (deletedAt) so another device does not bring the item back.
     function isItemCollection(collection) {
       return collection in ['todos', 'todoProjects', 'timeBlocks', 'manualWork', 'visionItems',
-        'pomodoroSessions'];
+        'pomodoroSessions', 'lifeEvents'];
     }
 
     // Who changed it: the Mac app (mac), or another device naming the version it changed (base).

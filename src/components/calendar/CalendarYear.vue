@@ -6,6 +6,9 @@ div.ovy(:style="{ '--date-lines': dateLines }")
     div.ovy-legend(aria-hidden="true")
       template(v-if="shade === 'events'")
         span.ovy-key.ovy-key--first
+          span.ovy-key-own
+          span.ovy-legend-text Your own entries
+        span.ovy-key
           span.ovy-key-event
           span.ovy-legend-text All-day entry, in its calendar’s colour
       template(v-else)
@@ -32,8 +35,10 @@ div.ovy(:style="{ '--date-lines': dateLines }")
     section.ovy-month(
       v-for="month in cards"
       :key="month.date"
-      :class="{ 'ovy-month--current': month.isCurrent }"
+      :class="{ 'ovy-month--current': month.isCurrent, 'ovy-month--cover': month.cover }"
     )
+      //- The photo of an own entry in this month, across the top of it.
+      span.ovy-cover(v-if="month.cover" :style="{ backgroundImage: month.cover }" aria-hidden="true")
       button.ovy-month-name(type="button" :title="'Open ' + month.long" @click="$emit('open-month', month.date)")
         span.ovy-month-text {{ month.name }}
         span.ovy-month-sum(v-if="month.sum") {{ month.sum }}
@@ -80,6 +85,7 @@ import {
   dayEvent,
   durationLabel,
   heatLevel,
+  KeyDate,
   keyDateDays,
   monthKeyDates,
   monthWeeks,
@@ -88,8 +94,13 @@ import {
 } from '~/util/calendarOverview';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
+// How many days of the month a date takes, less one.
+const keyDateLength = (date: KeyDate) =>
+  moment(date.to, DATE_FORMAT).diff(moment(date.from, DATE_FORMAT), 'days');
 // A month names this many dates, then says how many more there are.
 const MAX_DATES = 4;
+// Over a month's photo, so that its name stays readable.
+const PHOTO_SHADE = 'linear-gradient(rgba(15, 23, 42, 0.5), rgba(15, 23, 42, 0.12))';
 
 export default {
   name: 'CalendarYear',
@@ -100,6 +111,8 @@ export default {
     // Minutes worked per day.
     worked: { type: Object as PropType<Record<string, number>>, required: true },
     shade: { type: String as PropType<'events' | 'plans' | 'hours'>, required: true },
+    // The photos of the own entries that have arrived: a url for each photo id.
+    photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
     today: { type: String, required: true },
   },
@@ -144,12 +157,19 @@ export default {
           });
         });
         const minutes = cells.reduce((total, cell) => total + (cell.inMonth ? cell.minutes : 0), 0);
-        const dates = pickKeyDates(events ? monthKeyDates(first, this.days) : [], MAX_DATES);
+        const keyDates = monthKeyDates(first, this.days);
+        const dates = pickKeyDates(events ? keyDates : [], MAX_DATES);
+        // The month's photo: that of its longest own entry that has one.
+        const photo = keyDates
+          .filter(date => date.kind === 'life' && date.photoId && this.photos[date.photoId])
+          .sort((a, b) => keyDateLength(b) - keyDateLength(a))
+          .map(date => this.photos[date.photoId])[0];
         return {
           date: first,
           name: value.format('MMMM'),
           long: value.format('MMMM YYYY'),
           isCurrent: first.slice(0, 7) === this.today.slice(0, 7),
+          cover: photo ? `${PHOTO_SHADE}, url("${photo}")` : '',
           sum: minutes > 0 ? durationLabel(Math.round(minutes / 60) * 60 || minutes) : '',
           cells,
           dates: dates.shown.map(date => ({ ...date, days: keyDateDays(date) })),
@@ -173,7 +193,9 @@ export default {
       const todos = day ? day.items.filter(item => item.kind === 'todo' && !item.done).length : 0;
       const done = day ? day.items.filter(item => item.done).length : 0;
       const allDay = day
-        ? day.items.filter(item => item.kind === 'calendar' && item.allDay).map(item => item.title)
+        ? day.items
+            .filter(item => item.kind === 'life' || (item.kind === 'calendar' && item.allDay))
+            .map(item => item.title)
         : [];
       const entries = day ? day.items.length - todos - done - allDay.length : 0;
       const isToday = date === this.today;
@@ -203,6 +225,7 @@ export default {
           events ? 'ovy-heat-events-0' : `ovy-heat-${this.shade}-${heatLevel(minutes)}`,
           {
             'ovy-day--event': Boolean(event),
+            'ovy-day--life': Boolean(event && event.kind === 'life'),
             'ovy-day--today': isToday,
             'ovy-day--selected': date === this.selected,
             'ovy-day--off': off,
@@ -236,6 +259,10 @@ export default {
   display: flex;
   align-items: center;
   gap: 0.28rem;
+}
+
+.ovy-legend {
+  flex-wrap: wrap;
 }
 
 .ovy-key {
@@ -297,6 +324,31 @@ export default {
   backdrop-filter: var(--ov-blur);
 }
 
+// A month with a photo: across its top, fading out into the days.
+.ovy-month--cover {
+  position: relative;
+  overflow: hidden;
+}
+
+.ovy-cover {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 5.2rem;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(#000 42%, transparent);
+  mask-image: linear-gradient(#000 42%, transparent);
+}
+
+.ovy-month--cover .ovy-month-name,
+.ovy-month--cover .ovy-days,
+.ovy-month--cover .ovy-dates {
+  position: relative;
+}
+
 .ovy-month--current {
   border-color: color-mix(in srgb, var(--ov-accent) 55%, transparent);
   box-shadow: var(--ov-shadow), inset 0 3px 0 var(--ov-accent);
@@ -335,6 +387,17 @@ export default {
   color: var(--ov-muted) !important;
   font-size: 0.72rem;
   font-weight: 700;
+}
+
+.ovy-month--cover .ovy-month-text,
+.ovy-month--cover .ovy-month-sum {
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(15, 23, 42, 0.8);
+}
+
+.ovy-month--cover .ovy-month-name:hover,
+.ovy-month--cover .ovy-month-name:focus-visible {
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .ovy-days {
@@ -448,6 +511,11 @@ export default {
   font-weight: 800;
 }
 
+// An own entry: fuller than the calendars' entries, so the year shows it first.
+.ovy-day.ovy-day--life {
+  --heat: color-mix(in srgb, var(--event-color) 70%, var(--ov-tint-base));
+}
+
 .ovy-day--join-left {
   margin-left: -3px;
   border-top-left-radius: 0;
@@ -461,6 +529,13 @@ export default {
 
 .ovy-key--first {
   margin-left: 0;
+}
+
+.ovy-key-own {
+  width: 1.7rem;
+  height: 0.95rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ov-life) 70%, var(--ov-tint-base));
 }
 
 .ovy-key-event {
@@ -518,6 +593,10 @@ export default {
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ovy-date--life .ovy-date-title {
+  font-weight: 800;
 }
 
 .ovy-date--holiday .ovy-date-title,

@@ -1,0 +1,390 @@
+<template lang="pug">
+//- Adds or changes one of the owner's own entries: a holiday, a day trip, an event.
+b-modal(
+  id="ov-event-form"
+  :visible="value"
+  :title="event ? 'Edit entry' : 'New entry'"
+  centered
+  hide-footer
+  @shown="focusTitle"
+  @change="$emit('input', $event)"
+)
+  b-form.ove(@submit.prevent="submit")
+    b-form-group(label="What" label-for="ove-title")
+      b-form-input#ove-title(
+        ref="title"
+        v-model="draft.title"
+        placeholder="Lake Garda, hike with Anna, concert..."
+        autocomplete="off"
+        maxlength="120"
+      )
+    //- One of three: labels of hidden radio buttons, so the arrow keys choose too.
+    div.ove-kinds(role="radiogroup" aria-label="Kind of entry")
+      label.ove-kind(
+        v-for="kind in kinds"
+        :key="kind.value"
+        :class="{ 'ove-kind--active': draft.kind === kind.value }"
+        :style="{ '--kind-color': kind.color }"
+      )
+        input.ove-hidden-input(v-model="draft.kind" type="radio" name="ove-kind" :value="kind.value")
+        icon(:name="kind.icon" scale="0.85")
+        span.ove-kind-label {{ kind.label }}
+    div.ove-dates
+      b-form-group(label="From" label-for="ove-from")
+        b-form-input#ove-from(v-model="draft.from" type="date" @change="keepOrder")
+      b-form-group(label="To" label-for="ove-to")
+        b-form-input#ove-to(v-model="draft.to" type="date" :min="draft.from")
+    p.ove-length(v-if="datesValid") {{ lengthLabel }}
+    p.ove-problem(v-else-if="draft.from && draft.to") The last day has to be on or after the first.
+
+    b-form-group(label="Photo (optional)")
+      div.ove-photo(v-if="shownPhoto")
+        img.ove-photo-image(:src="shownPhoto" alt="")
+        div.ove-photo-actions
+          label.ove-photo-button(:class="{ 'ove-photo-button--off': !canPhoto }")
+            input.ove-hidden-input(type="file" accept="image/*" :disabled="!canPhoto" @change="pickPhoto")
+            icon(name="image" scale="0.8")
+            span Change
+          button.ove-photo-button(type="button" @click="dropPhoto")
+            icon(name="trash-alt" scale="0.8")
+            span Remove
+      label.ove-photo-add(v-else :class="{ 'ove-photo-add--off': !canPhoto }")
+        input.ove-hidden-input(type="file" accept="image/*" :disabled="!canPhoto" @change="pickPhoto")
+        icon(name="image" scale="1.3")
+        span.ove-photo-add-text {{ photoPending ? 'The photo is on its way…' : 'Add a photo' }}
+      p.ove-note(v-if="!canPhoto") Photos are kept in your account. Sign in (the profile, top right) to add one.
+      p.ove-note(v-else) Kept in your account only: not on the public site, not on GitHub.
+
+    b-form-group(label="Notes (optional)" label-for="ove-notes")
+      b-form-textarea#ove-notes(v-model="draft.notes" rows="2" max-rows="5" maxlength="2000")
+
+    p.ove-problem(v-if="error") {{ error }}
+    div.ove-actions
+      template(v-if="event")
+        b-button(v-if="!sure" variant="outline-danger" type="button" :disabled="saving" @click="sure = true")
+          | Delete
+        b-button(v-else variant="danger" type="button" :disabled="saving" @click="$emit('remove', event.id)")
+          | Really delete
+      span.ove-spacer
+      b-button(variant="outline-secondary" type="button" :disabled="saving" @click="$emit('input', false)")
+        | Cancel
+      b-button(variant="primary" type="submit" :disabled="!canSave")
+        | {{ saving ? 'Saving…' : 'Save' }}
+</template>
+
+<script lang="ts">
+import 'vue-awesome/icons/hiking';
+import 'vue-awesome/icons/image';
+import 'vue-awesome/icons/star';
+import 'vue-awesome/icons/trash-alt';
+import 'vue-awesome/icons/umbrella-beach';
+import moment from 'moment';
+import type { PropType } from 'vue';
+import { LifeEvent, LifeEventKind, LIFE_EVENT_KINDS, lifeEventDays } from '~/util/lifeEvents';
+
+const DATE = 'YYYY-MM-DD';
+const ICONS: Record<LifeEventKind, string> = {
+  holiday: 'umbrella-beach',
+  trip: 'hiking',
+  event: 'star',
+};
+
+const isDate = (value: string) => moment(value, DATE, true).isValid();
+
+export default {
+  name: 'CalendarEventForm',
+  props: {
+    // Open or closed (v-model).
+    value: { type: Boolean, required: true },
+    // The entry to change; null for a new one.
+    event: { type: Object as PropType<LifeEvent | null>, default: null },
+    // A new entry starts on this day.
+    date: { type: String, required: true },
+    // The entry's photo as it is now ('' for none, or not arrived yet).
+    photoUrl: { type: String, default: '' },
+    // Photos need the owner's account.
+    canPhoto: { type: Boolean, default: false },
+    saving: { type: Boolean, default: false },
+    error: { type: String, default: '' },
+  },
+  data() {
+    return {
+      kinds: LIFE_EVENT_KINDS.map(kind => ({ ...kind, icon: ICONS[kind.value] })),
+      draft: { title: '', kind: 'holiday' as LifeEventKind, from: '', to: '', notes: '' },
+      // A photo picked here, shown from this device until it is saved.
+      file: null as File | null,
+      preview: '',
+      // The entry's photo is to go.
+      dropped: false,
+      // Asked once more before deleting.
+      sure: false,
+    };
+  },
+  computed: {
+    datesValid(): boolean {
+      return isDate(this.draft.from) && isDate(this.draft.to) && this.draft.to >= this.draft.from;
+    },
+    canSave(): boolean {
+      return !this.saving && this.draft.title.trim().length > 0 && this.datesValid;
+    },
+    lengthLabel(): string {
+      const days = lifeEventDays(this.draft);
+      const first = moment(this.draft.from, DATE);
+      const last = moment(this.draft.to, DATE);
+      return days === 1
+        ? first.format('dddd, MMMM D, YYYY')
+        : `${days} days: ${first.format('ddd, MMM D')} to ${last.format('ddd, MMM D, YYYY')}`;
+    },
+    shownPhoto(): string {
+      if (this.preview) return this.preview;
+      return this.dropped ? '' : this.photoUrl;
+    },
+    // The entry has a photo that has not arrived from the cloud yet.
+    photoPending(): boolean {
+      return Boolean(this.event && this.event.photoId && !this.dropped && !this.photoUrl);
+    },
+  },
+  watch: {
+    value(shown: boolean) {
+      if (shown) this.reset();
+      else this.clearPreview();
+    },
+  },
+  beforeDestroy() {
+    this.clearPreview();
+  },
+  methods: {
+    reset() {
+      const event = this.event as LifeEvent | null;
+      this.draft = event
+        ? {
+            title: event.title,
+            kind: event.kind,
+            from: event.from,
+            to: event.to,
+            notes: event.notes,
+          }
+        : { title: '', kind: 'holiday', from: this.date, to: this.date, notes: '' };
+      this.clearPreview();
+      this.dropped = false;
+      this.sure = false;
+    },
+    clearPreview() {
+      if (this.preview) URL.revokeObjectURL(this.preview);
+      this.preview = '';
+      this.file = null;
+    },
+    focusTitle() {
+      if (!this.event) (this.$refs.title as { focus?: () => void } | undefined)?.focus?.();
+    },
+    // The last day follows a first day that moved past it.
+    keepOrder() {
+      if (isDate(this.draft.from) && (!isDate(this.draft.to) || this.draft.to < this.draft.from)) {
+        this.draft.to = this.draft.from;
+      }
+    },
+    pickPhoto(event: Event) {
+      const input = event.target as HTMLInputElement;
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      this.clearPreview();
+      this.file = file;
+      this.preview = URL.createObjectURL(file);
+      this.dropped = false;
+    },
+    dropPhoto() {
+      this.clearPreview();
+      this.dropped = true;
+    },
+    submit() {
+      if (!this.canSave) return;
+      this.$emit('save', {
+        id: this.event ? this.event.id : '',
+        title: this.draft.title.trim(),
+        kind: this.draft.kind,
+        from: this.draft.from,
+        to: this.draft.to,
+        notes: this.draft.notes.trim(),
+        file: this.file,
+        removePhoto: this.dropped,
+      });
+    },
+  },
+};
+</script>
+
+<style lang="scss" scoped>
+// The dialog is drawn outside the page (bootstrap moves it to the body), so it has none of
+// the page's --ov- colours: it uses bootstrap's, which every FocusFrog style themes.
+.ove-kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.ove-kind {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.5rem 0.4rem;
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.ove-kind:hover,
+.ove-kind:focus-within {
+  border-color: var(--kind-color);
+}
+
+.ove-kind--active {
+  border-color: var(--kind-color);
+  background: color-mix(in srgb, var(--kind-color) 18%, transparent);
+  box-shadow: inset 0 -3px 0 var(--kind-color);
+}
+
+.ove-kind .fa-icon {
+  flex: 0 0 auto;
+  color: var(--kind-color);
+}
+
+.ove-kind-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ove-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.ove-dates .form-group {
+  margin-bottom: 0.35rem;
+}
+
+.ove-length,
+.ove-note,
+.ove-problem {
+  margin: 0 0 1rem;
+  font-size: 0.8rem;
+}
+
+.ove-length,
+.ove-note {
+  opacity: 0.75;
+}
+
+.ove-note {
+  margin: 0.35rem 0 0;
+}
+
+.ove-problem {
+  color: #dc2626 !important;
+  font-weight: 700;
+}
+
+.ove-photo {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.ove-photo-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.ove-photo-actions {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  display: flex;
+  gap: 0.35rem;
+}
+
+.ove-photo-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff !important;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ove-photo-button span {
+  color: #ffffff !important;
+}
+
+.ove-photo-button:hover,
+.ove-photo-button:focus-within {
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.ove-photo-button--off,
+.ove-photo-add--off {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+// The radio buttons and the file picker are hidden: their labels are the buttons.
+.ove-hidden-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ove-photo-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 1.1rem 0.5rem;
+  border: 1.5px dashed rgba(148, 163, 184, 0.6);
+  border-radius: 12px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ove-photo-add:not(.ove-photo-add--off):hover,
+.ove-photo-add:not(.ove-photo-add--off):focus-within {
+  border-color: #0ea5e9;
+  background: rgba(14, 165, 233, 0.08);
+}
+
+.ove-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.ove-spacer {
+  flex: 1 1 auto;
+}
+</style>

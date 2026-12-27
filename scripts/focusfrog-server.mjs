@@ -63,6 +63,8 @@ const storageKeys = new Set([
   'visionBoard',
   'weeklySummaries',
   'daySums',
+  // The owner's own entries on the Calendar page (src/util/lifeEvents.ts).
+  'lifeEvents',
   manualWorkStorageKey,
   pomodoroStorageKey,
 ]);

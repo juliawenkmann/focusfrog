@@ -8,10 +8,12 @@ import {
   dayEvent,
   FILTER_BLOCKS,
   FILTER_DAYS_OFF,
+  FILTER_LIFE,
   FILTER_TODOS,
   heatLevel,
   keyDateDays,
   knownHidden,
+  lifeBands,
   monthKeyDates,
   monthWeeks,
   onlyFilter,
@@ -74,6 +76,7 @@ const entry = (id: string, start: string, end: string, extra = {}): CalendarEntr
   ...extra,
 });
 const sources = (extra: Partial<OverviewSources> = {}): OverviewSources => ({
+  events: [],
   blocks: [],
   todos: [],
   projects: [
@@ -395,6 +398,157 @@ describe('days gone by show what was done, days to come what is planned', () => 
   });
 });
 
+describe('own entries: holidays and day trips', () => {
+  const august = overviewDates('month', '2027-08-10');
+  const days = overviewDays(
+    august,
+    sources({
+      todayKey: '2026-12-27',
+      events: [
+        {
+          id: 'garda',
+          title: 'Lake Garda',
+          kind: 'holiday',
+          from: '2027-08-03',
+          to: '2027-08-14',
+          photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
+          notes: '',
+          createdAt: '',
+          updatedAt: '',
+        },
+        {
+          id: 'hike',
+          title: 'Hike',
+          kind: 'trip',
+          from: '2027-08-21',
+          to: '2027-08-21',
+          photoId: '',
+          notes: '',
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+      entries: [
+        entry('Anna', '2027-08-05', '2027-08-06', { allDay: true }),
+        entry('Festival', '2027-08-19', '2027-08-23', { allDay: true }),
+      ],
+      todos: [todo('Pack', '2027-08-03')],
+    })
+  );
+
+  test('are on each of their days, before everything else', () => {
+    expect(titles(days['2027-08-05'].items)).toEqual(['Lake Garda', 'Anna']);
+    expect(titles(days['2027-08-03'].items)).toEqual(['Lake Garda', 'Pack']);
+    expect(days['2027-08-03'].items[0]).toMatchObject({
+      kind: 'life',
+      color: '#0ea5e9',
+      source: 'Holiday',
+      time: 'Day 1 of 12',
+      spanDays: 12,
+      photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
+    });
+    expect(days['2027-08-21'].items[0]).toMatchObject({ title: 'Hike', time: 'All day' });
+    expect(days['2027-08-15'].items).toEqual([]);
+  });
+
+  test('give the day its colour, before a longer entry of a calendar', () => {
+    expect(dayEvent(days['2027-08-05'])).toMatchObject({ title: 'Lake Garda' });
+    expect(dayEvent(days['2027-08-21'])).toMatchObject({ title: 'Hike' });
+    expect(dayEvent(days['2027-08-20'])).toMatchObject({ title: 'Festival' });
+  });
+
+  test('are named first among the month’s dates, with their photo', () => {
+    const dates = monthKeyDates('2027-08-01', days);
+    expect(dates.map(date => `${keyDateDays(date)} ${date.title} [${date.kind}]`)).toEqual([
+      '3–14 Lake Garda [life]',
+      '5 Anna [event]',
+      '19–22 Festival [event]',
+      '21 Hike [life]',
+    ]);
+    expect(dates[0].photoId).toBe('calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d');
+    expect(pickKeyDates(dates, 2).shown.map(date => date.title)).toEqual(['Lake Garda', 'Hike']);
+  });
+
+  test('are one band across their days in a week', () => {
+    const week = (monday: string) => lifeBands(overviewDates('week', monday), days);
+    expect(week('2027-08-02')).toEqual([
+      {
+        key: 'garda@2027-08-03',
+        ref: 'garda',
+        title: 'Lake Garda',
+        source: 'Holiday',
+        color: '#0ea5e9',
+        photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
+        from: 1,
+        to: 6,
+      },
+    ]);
+    expect(week('2027-08-09').map(band => [band.title, band.from, band.to])).toEqual([
+      ['Lake Garda', 0, 5],
+    ]);
+    expect(week('2027-08-16').map(band => [band.title, band.from, band.to])).toEqual([
+      ['Hike', 5, 5],
+    ]);
+    expect(week('2027-08-23')).toEqual([]);
+  });
+
+  test('name their days off themselves: the holiday is not listed a second time', () => {
+    const off = overviewDays(
+      august,
+      sources({
+        events: [
+          {
+            id: 'garda',
+            title: 'Lake Garda',
+            kind: 'holiday',
+            from: '2027-08-03',
+            to: '2027-08-06',
+            photoId: '',
+            notes: '',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        holidays: new Set([
+          '2027-08-02',
+          '2027-08-03',
+          '2027-08-04',
+          '2027-08-05',
+          '2027-08-06',
+          '2027-08-09',
+        ]),
+      })
+    );
+    expect(
+      monthKeyDates('2027-08-01', off).map(date => `${keyDateDays(date)} ${date.title}`)
+    ).toEqual(['2 Holiday', '3–6 Lake Garda', '9 Holiday']);
+  });
+
+  test('can be switched off, and are counted once each', () => {
+    expect(overviewStats(Object.values(days))).toMatchObject({ own: 2, events: 5 });
+    const hidden = overviewDays(
+      august,
+      sources({
+        events: [
+          {
+            id: 'hike',
+            title: 'Hike',
+            kind: 'trip',
+            from: '2027-08-21',
+            to: '2027-08-21',
+            photoId: '',
+            notes: '',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        hidden: [FILTER_LIFE],
+      })
+    );
+    expect(hidden['2027-08-21'].items).toEqual([]);
+  });
+});
+
 describe('the switches above the calendar', () => {
   const calendars = [
     { id: 'a', title: 'Kalender', color: '#0088ff', source: 'Exchange' },
@@ -405,6 +559,7 @@ describe('the switches above the calendar', () => {
 
   test('one for blocks, todos and days off, and one for each calendar', () => {
     expect(filters.map(filter => filter.key)).toEqual([
+      FILTER_LIFE,
       FILTER_BLOCKS,
       FILTER_TODOS,
       FILTER_DAYS_OFF,
@@ -413,12 +568,12 @@ describe('the switches above the calendar', () => {
       'calendar:c',
     ]);
     // Two calendars with one name are told apart by where they come from.
-    expect(filters.slice(3).map(filter => filter.label)).toEqual([
+    expect(filters.slice(4).map(filter => filter.label)).toEqual([
       'Kalender · Exchange',
       'Birthdays',
       'Kalender · Uni',
     ]);
-    expect(filters[4].color).toBe('#8295af');
+    expect(filters[5].color).toBe('#8295af');
   });
 
   test('a click hides or shows one', () => {
@@ -429,6 +584,7 @@ describe('the switches above the calendar', () => {
   test('"only" shows one alone, and again brings everything back', () => {
     const onlyBirthdays = onlyFilter([FILTER_TODOS], 'calendar:b', filters);
     expect(onlyBirthdays).toEqual([
+      FILTER_LIFE,
       FILTER_BLOCKS,
       FILTER_TODOS,
       FILTER_DAYS_OFF,

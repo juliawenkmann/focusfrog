@@ -1,41 +1,69 @@
 <template lang="pug">
 //- A week as seven lists: everything on each day, in order. (Hour by hour is Time Blocking.)
-div.ovw
-  section.ovw-day(v-for="column in columns" :key="column.date" :class="column.classes")
-    button.ovw-head(
+div.ovw-wrap
+  //- An own entry is one band across its days, with its photo. A click opens it.
+  div.ovw-bands(v-if="bands.length > 0")
+    button.ovw-band(
+      v-for="band in bands"
+      :key="band.key"
       type="button"
-      :aria-label="column.long"
-      :aria-current="column.isToday ? 'date' : null"
-      :aria-pressed="column.date === selected ? 'true' : 'false'"
-      @click="$emit('select', column.date)"
+      :class="{ 'ovw-band--photo': band.photo }"
+      :style="band.style"
+      :title="'Edit ' + band.title"
+      @click="$emit('edit', band.ref)"
     )
-      span.ovw-weekday {{ column.weekday }}
-      span.ovw-number {{ column.number }}
-      span.ovw-off(v-if="column.offLabel") {{ column.offLabel }}
-    div.ovw-body
-      div.ovw-sums(v-if="column.planned || column.worked")
-        span.ovw-sum.ovw-sum--plan(v-if="column.planned") {{ column.planned }} planned
-        span.ovw-sum.ovw-sum--work(v-if="column.worked") {{ column.worked }} worked
-      div.ovw-item(
-        v-for="item in column.items"
-        :key="item.key"
-        :class="['ovw-item--' + item.kind, { 'ovw-item--done': item.done }]"
-        :style="{ '--item-color': item.color }"
-        :title="item.title"
+      span.ovw-band-kind {{ band.source }}
+      span.ovw-band-title {{ band.title }}
+  div.ovw
+    section.ovw-day(v-for="column in columns" :key="column.date" :class="column.classes")
+      button.ovw-head(
+        type="button"
+        :aria-label="column.long"
+        :aria-current="column.isToday ? 'date' : null"
+        :aria-pressed="column.date === selected ? 'true' : 'false'"
+        @click="$emit('select', column.date)"
       )
-        span.ovw-item-time
-          icon.ovw-item-check(v-if="item.done" name="check" scale="0.55")
-          | {{ item.time }}
-          icon.ovw-item-repeat(v-if="item.repeating && !item.done" name="redo" scale="0.5")
-        span.ovw-item-title {{ item.title }}
-        span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
-      p.ovw-empty(v-if="column.items.length === 0") {{ column.emptyText }}
-      router-link.ovw-plan(
-        :to="{ path: '/time-blocking', query: { date: column.date } }"
-        :aria-label="column.planLabel + ': ' + column.long + ' in Time Blocking'"
-      )
-        span.ovw-plan-text {{ column.planLabel }}
-        icon(name="chevron-right" scale="0.6")
+        span.ovw-weekday {{ column.weekday }}
+        span.ovw-number {{ column.number }}
+        span.ovw-off(v-if="column.offLabel") {{ column.offLabel }}
+      div.ovw-body
+        div.ovw-sums(v-if="column.planned || column.worked")
+          span.ovw-sum.ovw-sum--plan(v-if="column.planned") {{ column.planned }} planned
+          span.ovw-sum.ovw-sum--work(v-if="column.worked") {{ column.worked }} worked
+        template(v-for="item in column.items")
+          //- An own entry can be opened. (On a wide window its band above stands for it.)
+          button.ovw-item.ovw-item--life(
+            v-if="item.kind === 'life'"
+            :key="item.key"
+            type="button"
+            :class="{ 'ovw-item--banded': item.banded }"
+            :style="{ '--item-color': item.color }"
+            :title="'Edit ' + item.title"
+            @click="$emit('edit', item.ref)"
+          )
+            span.ovw-item-time {{ item.source }}
+            span.ovw-item-title {{ item.title }}
+            span.ovw-item-source(v-if="item.spanDays > 1") {{ item.time }}
+          div.ovw-item(
+            v-else
+            :key="item.key"
+            :class="['ovw-item--' + item.kind, { 'ovw-item--done': item.done }]"
+            :style="{ '--item-color': item.color }"
+            :title="item.title"
+          )
+            span.ovw-item-time
+              icon.ovw-item-check(v-if="item.done" name="check" scale="0.55")
+              | {{ item.time }}
+              icon.ovw-item-repeat(v-if="item.repeating && !item.done" name="redo" scale="0.5")
+            span.ovw-item-title {{ item.title }}
+            span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
+        p.ovw-empty(v-if="column.items.length === 0") {{ column.emptyText }}
+        router-link.ovw-plan(
+          :to="{ path: '/time-blocking', query: { date: column.date } }"
+          :aria-label="column.planLabel + ': ' + column.long + ' in Time Blocking'"
+        )
+          span.ovw-plan-text {{ column.planLabel }}
+          icon(name="chevron-right" scale="0.6")
 </template>
 
 <script lang="ts">
@@ -44,9 +72,11 @@ import 'vue-awesome/icons/chevron-right';
 import 'vue-awesome/icons/redo';
 import moment from 'moment';
 import type { PropType } from 'vue';
-import { durationLabel, OverviewDay } from '~/util/calendarOverview';
+import { durationLabel, lifeBands, OverviewDay } from '~/util/calendarOverview';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
+// Over a photo, so that the entry's name stays readable.
+const PHOTO_SHADE = 'linear-gradient(rgba(15, 23, 42, 0.05) 30%, rgba(15, 23, 42, 0.72))';
 
 export default {
   name: 'CalendarWeek',
@@ -55,12 +85,34 @@ export default {
     days: { type: Object as PropType<Record<string, OverviewDay>>, required: true },
     // Minutes worked per day.
     worked: { type: Object as PropType<Record<string, number>>, required: true },
+    // The photos of the own entries that have arrived: a url for each photo id.
+    photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
     today: { type: String, required: true },
   },
   computed: {
+    bands() {
+      return lifeBands(this.dates, this.days).map(band => {
+        const photo = band.photoId ? this.photos[band.photoId] || '' : '';
+        return {
+          key: band.key,
+          ref: band.ref,
+          title: band.title,
+          source: band.source,
+          from: band.from,
+          to: band.to,
+          photo,
+          style: {
+            gridColumn: `${band.from + 1} / ${band.to + 2}`,
+            '--band-color': band.color,
+            ...(photo ? { backgroundImage: `${PHOTO_SHADE}, url("${photo}")` } : null),
+          },
+        };
+      });
+    },
     columns() {
-      return (this.dates as string[]).map(date => {
+      return (this.dates as string[]).map((date, index) => {
+        const band = this.bands.find(each => each.from <= index && index <= each.to);
         const day = this.days[date] as OverviewDay | undefined;
         const value = moment(date, DATE_FORMAT);
         const weekend = value.isoWeekday() >= 6;
@@ -76,7 +128,10 @@ export default {
           offLabel,
           planned: day && day.plannedMinutes > 0 ? durationLabel(day.plannedMinutes) : '',
           worked: worked > 0 ? durationLabel(worked) : '',
-          items: day ? day.items : [],
+          items: (day ? day.items : []).map(item => ({
+            ...item,
+            banded: Boolean(band && item.kind === 'life' && item.ref === band.ref),
+          })),
           emptyText: offLabel || weekend ? 'Free' : date < this.today ? '' : 'Open',
           planLabel: date < this.today ? 'Open day' : 'Plan day',
           classes: {
@@ -95,11 +150,79 @@ export default {
 <style lang="scss" scoped>
 // Colours come from the page (the --ov- variables on .ov-page, see views/Calendar.vue).
 // Text colours are !important: dark.css sets one for every div, span and button.
-.ovw {
+.ovw-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.ovw,
+.ovw-bands {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.55rem;
   align-items: stretch;
+}
+
+.ovw {
+  flex: 1 1 auto;
+}
+
+// An own entry across its days: its photo, or its colour.
+.ovw-band {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  min-height: 2.9rem;
+  padding: 0.4rem 0.7rem 0.45rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(
+    135deg,
+    var(--band-color),
+    color-mix(in srgb, var(--band-color) 68%, #0f172a)
+  );
+  background-position: center;
+  background-size: cover;
+  box-shadow: var(--ov-shadow);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ovw-band--photo {
+  min-height: 6.5rem;
+}
+
+.ovw-band:hover,
+.ovw-band:focus-visible {
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--band-color) 35%, transparent);
+  transform: translateY(-1px);
+}
+
+.ovw-band-kind,
+.ovw-band-title {
+  overflow: hidden;
+  color: #ffffff !important;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.55);
+  white-space: nowrap;
+}
+
+.ovw-band-kind {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  opacity: 0.92;
+  text-transform: uppercase;
+}
+
+.ovw-band-title {
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.2;
 }
 
 .ovw-day {
@@ -236,6 +359,26 @@ export default {
   );
 }
 
+// An own entry: fuller than the rest, and a button.
+.ovw-item--life {
+  background: color-mix(in srgb, var(--item-color) 26%, var(--ov-tint-base));
+  text-align: left;
+  cursor: pointer;
+}
+
+.ovw-item--life .ovw-item-time {
+  color: var(--ov-ink) !important;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+// On a wide window the band above stands for it.
+@media (min-width: 900px) {
+  .ovw-item--banded {
+    display: none;
+  }
+}
+
 // A todo: outlined, to tell it from time that is blocked.
 .ovw-item--todo {
   border: 1px dashed color-mix(in srgb, var(--item-color) 70%, transparent);
@@ -342,6 +485,11 @@ export default {
 @media (max-width: 899.98px) {
   .ovw {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  // The days are under each other: each names its own entries itself.
+  .ovw-bands {
+    display: none;
   }
 
   .ovw-day {
