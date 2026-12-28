@@ -130,6 +130,14 @@ export function weekLabel(anchor: string): string {
   return `Week ${day(anchor).isoWeek()}`;
 }
 
+// The period in view in a few words, for the button between the arrows: "2027", "Mar 2027",
+// "Week 53, 2026" (a week belongs to the year most of its days are in).
+export function periodLabel(mode: OverviewMode, anchor: string): string {
+  if (mode === 'year') return day(anchor).format('YYYY');
+  if (mode === 'month') return day(anchor).format('MMM YYYY');
+  return `${weekLabel(anchor)}, ${day(anchor).isoWeekYear()}`;
+}
+
 /* What is on a day */
 
 // The fields of a todo the calendar needs (todos are kept by the Todos page).
@@ -277,6 +285,14 @@ export const isBirthdayCalendar = (calendar: CalendarInfo) =>
 export const isHolidayCalendar = (calendar: CalendarInfo) =>
   /feiertag|holiday|ferien/i.test(calendar.title) || /subscri|abonn/i.test(calendar.source);
 
+// Public holidays often come in a purple of their own, too close to the birthdays: on this
+// page they are teal, which nothing else here is.
+export const HOLIDAY_COLOR = '#0d9488';
+
+// The colour a calendar has on this page: its own, but for the public holidays.
+export const calendarColor = (calendar: CalendarInfo) =>
+  /feiertag|holiday/i.test(calendar.title) ? HOLIDAY_COLOR : calendar.color;
+
 // What all the times a repeating entry happens have in common: the Mac's helper names each
 // "<item>@<start>".
 export const calendarItemId = (entry: Pick<CalendarEntry, 'id'>) => entry.id.split('@')[0];
@@ -355,7 +371,7 @@ export function overviewFilters(
         (titles.get(calendar.title) || 0) > 1 && calendar.source
           ? `${calendar.title} · ${calendar.source}`
           : calendar.title,
-      color: calendar.color,
+      color: calendarColor(calendar),
       hint: calendar.source ? `Calendar from ${calendar.source}` : 'Calendar',
     })),
   ];
@@ -491,7 +507,7 @@ export function overviewDays(
       key: `calendar:${entry.id}@${date}`,
       kind: 'calendar',
       title: entry.title || (birthday ? 'Birthday' : 'Busy'),
-      color: birthday ? BIRTHDAY_COLOR : calendar ? calendar.color : '#64748b',
+      color: birthday ? BIRTHDAY_COLOR : calendar ? calendarColor(calendar) : '#64748b',
       allDay,
       startMinute: start,
       endMinute: end,

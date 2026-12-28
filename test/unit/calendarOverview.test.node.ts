@@ -15,6 +15,7 @@ import {
   FILTER_LIFE,
   FILTER_TODOS,
   heatLevel,
+  HOLIDAY_COLOR,
   keyDateDays,
   knownHidden,
   lifeBands,
@@ -28,6 +29,7 @@ import {
   overviewStats,
   OverviewTodo,
   overviewTitle,
+  periodLabel,
   pickKeyDates,
   rangeHolds,
   shiftAnchor,
@@ -140,6 +142,11 @@ describe('the days a view shows', () => {
     expect(overviewTitle('week', '2026-11-30')).toBe('Nov 30 – Dec 6, 2026');
     expect(overviewTitle('week', '2026-12-31')).toBe('Dec 28, 2026 – Jan 3, 2027');
     expect(weekLabel('2026-12-31')).toBe('Week 53');
+    // The button between the arrows names what is in view, always with its year.
+    expect(periodLabel('year', '2027-03-05')).toBe('2027');
+    expect(periodLabel('month', '2027-03-05')).toBe('Mar 2027');
+    expect(periodLabel('week', '2027-03-05')).toBe('Week 9, 2027');
+    expect(periodLabel('week', '2027-01-02')).toBe('Week 53, 2026');
     const weeksOf = (date: string) => weekNumbersLabel(monthWeeks(date).map(week => week.week));
     expect(weeksOf('2026-12-25')).toBe('Weeks 49–53');
     expect(weeksOf('2027-01-10')).toBe('Weeks 53, 1–4');
@@ -650,6 +657,18 @@ describe('birthdays, and what is imported from a calendar', () => {
       color: '#ff8d28',
     });
     expect(overviewStats(Object.values(days))).toMatchObject({ birthdays: 2, events: 3 });
+  });
+
+  test('public holidays have a colour of their own, unlike the birthdays', () => {
+    const newYear = overviewDays(
+      overviewDates('week', '2026-01-01'),
+      sources({ entries, calendars, todayKey: '2026-01-01' })
+    )['2026-01-01'];
+    expect(newYear.items[0]).toMatchObject({ title: 'neujahr', color: HOLIDAY_COLOR });
+    const colors = new Map(overviewFilters(calendars).map(each => [each.label, each.color]));
+    expect(colors.get('Deutsche Feiertage')).toBe(HOLIDAY_COLOR);
+    expect(colors.get('Kalender')).toBe('#ff8d28');
+    expect(HOLIDAY_COLOR).not.toBe(BIRTHDAY_COLOR);
   });
 
   test('a calendar gives everything, only its birthdays, or nothing', () => {

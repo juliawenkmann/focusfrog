@@ -25,6 +25,7 @@ import { calendarImports, setCalendarImport } from '~/sync/calendarImport';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
+  calendarColor,
   calendarImport,
   CalendarImport,
   isBirthdayCalendar,
@@ -44,6 +45,7 @@ export default {
       const feed = this.feed as CalendarFeed | null;
       return (feed ? feed.calendars : []).map(calendar => ({
         ...calendar,
+        color: calendarColor(calendar),
         choice: calendarImport(calendar, calendarImports.choices),
         // The others are nothing but birthdays, or have none.
         canHoldBirthdays: !isBirthdayCalendar(calendar) && !isHolidayCalendar(calendar),

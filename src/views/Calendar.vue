@@ -25,7 +25,7 @@ div.ov-page(:class="'ov-page--' + mode")
           :variant="holdsToday ? 'primary' : 'outline-secondary'"
           :title="'Go to ' + nowHint + ' (T)'"
           @click="goToday"
-        ) {{ nowLabel }}
+        ) {{ periodLabel }}
         b-button(
           variant="outline-secondary"
           :title="'Next ' + mode"
@@ -207,6 +207,7 @@ import {
   overviewStats,
   OverviewStats,
   overviewTitle,
+  periodLabel,
   rangeHolds,
   shiftAnchor,
   toggleFilter,
@@ -549,12 +550,9 @@ export default {
     holdsToday(): boolean {
       return rangeHolds(this.mode, this.selected, this.todayKey);
     },
-    // The button that brings the view back to now is named after what the view shows: the
-    // year in a year, the month in a month.
-    nowLabel(): string {
-      const now = moment(this.todayKey, DATE_FORMAT);
-      if (this.mode === 'year') return now.format('YYYY');
-      return this.mode === 'month' ? now.format('MMMM') : 'This week';
+    // Between the arrows: the year, month or week in view. A click goes back to now.
+    periodLabel(): string {
+      return periodLabel(this.mode, this.selected);
     },
     nowHint(): string {
       const now = moment(this.todayKey, DATE_FORMAT);
@@ -1143,6 +1141,20 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
 
 .ov-add-text {
   color: inherit !important;
+}
+
+// Wide enough for every period of a view, so the arrows stay where they are.
+.ov-now.btn {
+  min-width: 6rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-page--year .ov-now.btn {
+  min-width: 4rem;
+}
+
+.ov-page--week .ov-now.btn {
+  min-width: 8rem;
 }
 
 // What the days in view add up to.
