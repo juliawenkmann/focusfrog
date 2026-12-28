@@ -9,6 +9,7 @@ import { useBucketsStore } from '~/stores/buckets';
 import { useCategoryStore } from '~/stores/categories';
 import { useSettingsStore } from '~/stores/settings';
 import { onOwnerSignIn } from '~/sync/cloud';
+import { contentOf } from '~/sync/model';
 import { getClient } from '~/util/awclient';
 import { get_day_period, get_today_with_offset } from '~/util/time';
 import { DAY_SUM_VERSION, DAY_SUMS_KEY, datesToSum } from '~/util/daySums';
@@ -26,7 +27,7 @@ const INTERVAL_MS = 5 * 60 * 1000;
 const MIN_GAP_MS = 60 * 1000;
 
 // The sums without the time they were computed, to tell whether anything changed.
-const sums = (day: Partial<DaySum> = {}) => JSON.stringify({ ...day, computedAt: '' });
+const sums = (day: Partial<DaySum> = {}) => contentOf({ ...day, computedAt: '' });
 
 let running = false;
 let lastRun = 0;

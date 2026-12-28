@@ -12,6 +12,8 @@ class FakeCloud {
   writes: [string, string, Record<string, unknown>][] = [];
   private listeners: Listener[] = [];
   online = true;
+  // The live server returns the fields of a document in an order of its own.
+  scrambled = false;
 
   docs(collection: string): Docs {
     if (!this.collections.has(collection)) this.collections.set(collection, new Map());
@@ -54,6 +56,15 @@ class FakeCloud {
     const docs: RemoteDocs = listener.spec.docId
       ? new Map(Array.from(all).filter(([id]) => id === listener.spec.docId))
       : new Map(all);
+    const reversed = (value: unknown): unknown =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.entries(value)
+              .reverse()
+              .map(([key, field]) => [key, reversed(field)])
+          )
+        : value;
+    if (this.scrambled) docs.forEach((doc, id) => docs.set(id, reversed(doc) as typeof doc));
     listener.onDocs(docs, { fromCache: !this.online });
   }
 }
@@ -124,6 +135,33 @@ describe('syncing between two devices', () => {
     cloud.writes = [];
     mac.save([todo('a', 'A renamed'), todo('b')]);
     expect(cloud.writes.map(([, id]) => id)).toEqual(['a']);
+  });
+
+  // On 28 December 2026 this used up a day's writes in an hour: the emulator keeps the order
+  // of the fields, the live server does not.
+  test('the same content in another order is no change, so an answering page cannot loop', () => {
+    const cloud = new FakeCloud();
+    cloud.scrambled = true;
+    const phone = device(cloud, 'phone');
+    // A page that puts what arrives in its own order and saves it, each time it arrives.
+    let answers = 0;
+    phone.onChange(value => {
+      answers += 1;
+      if (answers > 50) return;
+      phone.save((value as ReturnType<typeof todo>[]).map(({ id, title }) => todo(id, title)));
+    });
+    phone.value();
+    phone.save([todo('a')]);
+    expect(cloud.writes).toHaveLength(1);
+    expect(answers).toBeLessThanOrEqual(1);
+    // Saving the same again writes nothing, a change writes only itself.
+    phone.value();
+    phone.save([todo('a')]);
+    expect(cloud.writes).toHaveLength(1);
+    phone.save([todo('a'), todo('b')]);
+    expect(cloud.writes.map(([, id]) => id)).toEqual(['a', 'b']);
+    phone.save([todo('a', 'A renamed'), todo('b')]);
+    expect(cloud.writes.map(([, id]) => id)).toEqual(['a', 'b', 'a']);
   });
 
   test('an edit on the phone reaches the Mac', () => {

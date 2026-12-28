@@ -143,9 +143,25 @@ export function fromRemote(spec: KeySpec, docs: RemoteDocs): unknown {
   }
 }
 
+// The live server returns the fields of a document in an order of its own (the emulator
+// keeps the one they were written in), so the same content has to read the same in any order.
+// Compared as it came, an entry looked changed each time it arrived, and a page that saves
+// what arrives wrote it again without end.
+function sameInAnyOrder(_key: string, value: unknown): unknown {
+  return isObject(value)
+    ? Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map(key => [key, value[key]])
+      )
+    : value;
+}
+
+export const contentOf = (entry: unknown) => JSON.stringify(entry, sameInAnyOrder);
+
 export function fingerprint(entries: Entries): Map<string, string> {
   const prints = new Map<string, string>();
-  entries.forEach((entry, id) => prints.set(id, JSON.stringify(entry)));
+  entries.forEach((entry, id) => prints.set(id, contentOf(entry)));
   return prints;
 }
 
@@ -159,7 +175,7 @@ interface EntryDiff {
 export function diffEntries(baseline: Map<string, string>, next: Entries): EntryDiff {
   const changed: [string, unknown][] = [];
   next.forEach((entry, id) => {
-    if (baseline.get(id) !== JSON.stringify(entry)) changed.push([id, entry]);
+    if (baseline.get(id) !== contentOf(entry)) changed.push([id, entry]);
   });
   const removed = Array.from(baseline.keys()).filter(id => !next.has(id));
   return { changed, removed };

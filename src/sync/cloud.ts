@@ -16,6 +16,7 @@ export type CloudStatus =
   | 'notAllowed' // signed in with an account that may not use FocusFrog
   | 'synced'
   | 'saving'
+  | 'waiting' // the cloud has not taken the changes for a while (its daily limit, say)
   | 'offline'
   | 'error';
 
@@ -41,6 +42,10 @@ let authResolved: Promise<void> | null = null;
 let currentUser: User | null = null;
 let syncs = new Map<SyncedKey, KeySync>();
 let pendingWrites = 0;
+// Changes that are on their way for longer than this are said to wait.
+const SLOW_WRITE_MS = 20 * 1000;
+let slowTimer: ReturnType<typeof setTimeout> | null = null;
+let writesAreSlow = false;
 let state: CloudSnapshot = { status: 'off', email: '', emulators: false, error: '' };
 const stateListeners = new Set<Listener>();
 const valueListeners = new Map<SyncedKey, Set<ChangeListener>>();
@@ -55,7 +60,8 @@ function setState(patch: Partial<CloudSnapshot>): void {
 function settledStatus(): CloudStatus {
   if (!currentUser) return 'signedOut';
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
-  return pendingWrites > 0 ? 'saving' : 'synced';
+  if (pendingWrites === 0) return 'synced';
+  return writesAreSlow ? 'waiting' : 'saving';
 }
 
 function deviceId(): string {
@@ -127,13 +133,28 @@ function firestoreBackend(firebase: Firebase, uid: string): SyncBackend {
   };
 }
 
+function watchSlowWrites(): void {
+  if (slowTimer) clearTimeout(slowTimer);
+  slowTimer = null;
+  if (pendingWrites === 0) writesAreSlow = false;
+  else if (!writesAreSlow) {
+    slowTimer = setTimeout(() => {
+      writesAreSlow = true;
+      if (currentUser) setState({ status: settledStatus() });
+    }, SLOW_WRITE_MS);
+  }
+}
+
 function trackWrite(write: Promise<void>): void {
   pendingWrites += 1;
+  watchSlowWrites();
   setState({ status: settledStatus() });
   write
     .catch(() => undefined)
     .finally(() => {
       pendingWrites = Math.max(0, pendingWrites - 1);
+      // One was taken: the others get their time again.
+      watchSlowWrites();
       setState({ status: settledStatus() });
     });
 }
@@ -200,6 +221,8 @@ async function loadFirebase(): Promise<Firebase | null> {
         setState({ status: 'notAllowed', email: user.email || '', error: '' });
       } else {
         startSyncs(firebase, user);
+        // Changes from an earlier visit that the cloud has not taken yet.
+        trackWrite(firestoreApi.waitForPendingWrites(db));
         setState({ status: settledStatus(), email: user.email || '', error: '' });
       }
       resolve();

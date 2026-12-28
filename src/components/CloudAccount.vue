@@ -194,6 +194,7 @@ export default {
 }
 
 .cloud-account-toggle[data-state='saving'] .cloud-account-dot,
+.cloud-account-toggle[data-state='waiting'] .cloud-account-dot,
 .cloud-account-toggle[data-state='starting'] .cloud-account-dot {
   background: #f59e0b;
 }

@@ -16,7 +16,7 @@ import { startDaySumUploads } from '~/sync/daySums';
 import { startMacBridge } from '~/sync/macBridge';
 import { startVisionImageBackfill } from '~/sync/visionImages';
 
-const USABLE: CloudStatus[] = ['synced', 'saving', 'offline'];
+const USABLE: CloudStatus[] = ['synced', 'saving', 'waiting', 'offline'];
 
 const LABELS: Record<CloudStatus, string> = {
   off: 'Cloud off',
@@ -25,6 +25,7 @@ const LABELS: Record<CloudStatus, string> = {
   notAllowed: 'This account cannot use FocusFrog',
   synced: 'Synced',
   saving: 'Saving…',
+  waiting: 'Not sent yet — changes wait on this device',
   offline: 'Offline — changes wait on this device',
   error: 'Cloud problem',
 };
