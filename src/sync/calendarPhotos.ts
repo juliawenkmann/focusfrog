@@ -3,7 +3,7 @@
 // document shape, so the security rules need no change): never in the app's files, on the
 // hosted site or on GitHub. Without a sign-in there are no photos.
 import Vue from 'vue';
-import { cloudUserId, deleteCloudImage, readCloudImage, writeCloudImage } from '~/sync/cloud';
+import { cloudUserId, deleteCloudImage, queueCloudImage, readCloudImage } from '~/sync/cloud';
 import { base64ToBlob, resizeImageForCloud } from '~/util/imageResize';
 import type { ResizedImage } from '~/util/imageResize';
 import { isCalendarPhotoId, newCalendarPhotoId } from '~/util/lifeEvents';
@@ -36,12 +36,28 @@ export function loadCalendarPhotos(ids: string[]): void {
   });
 }
 
-// Stores a photo in the owner's cloud and returns its id.
-export async function uploadCalendarPhoto(file: File): Promise<string> {
+// Shrinking a camera's photo takes a moment: it starts when the photo is picked, so that it
+// is done by the time the entry is saved.
+const shrunk = new WeakMap<File, Promise<ResizedImage>>();
+
+export function prepareCalendarPhoto(file: File): Promise<ResizedImage> {
+  let image = shrunk.get(file);
+  if (!image) {
+    image = resizeImageForCloud(file, MAX_SIDE);
+    // Whoever saves the entry says what went wrong.
+    image.catch(() => undefined);
+    shrunk.set(file, image);
+  }
+  return image;
+}
+
+// Adds a photo: it shows at once and is on its way to the owner's cloud. `stored` settles
+// when the cloud has it (or refused it); nobody has to wait for that.
+export async function addCalendarPhoto(file: File): Promise<{ id: string; stored: Promise<void> }> {
   if (!cloudUserId()) throw new Error('Sign in (the profile, top right) to add a photo.');
   let resized: ResizedImage;
   try {
-    resized = await resizeImageForCloud(file, MAX_SIDE);
+    resized = await prepareCalendarPhoto(file);
   } catch (error) {
     const tooLarge = error instanceof Error && error.message.includes('too large');
     throw new Error(
@@ -51,12 +67,11 @@ export async function uploadCalendarPhoto(file: File): Promise<string> {
     );
   }
   const id = newCalendarPhotoId();
-  if (!(await writeCloudImage(id, resized))) {
-    throw new Error('FocusFrog could not save this photo. Are you signed in and online?');
-  }
+  const queued = await queueCloudImage(id, resized);
+  if (!queued) throw new Error('FocusFrog could not save this photo. Are you signed in?');
   asked.add(id);
   show(id, resized);
-  return id;
+  return { id, stored: queued.stored };
 }
 
 // Deletes a photo with its entry (or when another photo takes its place).

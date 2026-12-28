@@ -5,6 +5,8 @@ import {
   birthdayItems,
   durationLabel,
   calendarFilter,
+  calendarImport,
+  CalendarImport,
   calendarTodos,
   carryBirthdaysHidden,
   dayEvent,
@@ -34,7 +36,6 @@ import {
   weekLabel,
   weekNumbersLabel,
   weekStart,
-  withoutTodos,
   workedMinutes,
   yearMonths,
 } from '../../src/util/calendarOverview';
@@ -71,6 +72,7 @@ const sources = (extra: Partial<OverviewSources> = {}): OverviewSources => ({
   ],
   entries: [],
   calendars: [{ id: 'home', title: 'Home', color: '#22c55e', source: 'iCloud' }],
+  imports: {},
   hidden: [],
   holidays: new Set(),
   // The Monday of the week most tests look at: everything in it is still to come.
@@ -189,7 +191,7 @@ describe('what is on a day', () => {
     expect(days['2026-12-24'].items).toEqual([]);
   });
 
-  test('the filters hide a calendar, the birthdays or the days off; todos have their own', () => {
+  test('the filters hide a calendar, the birthdays, the todos or the days off', () => {
     const everything = {
       todos: [todo('Thesis todo', '2026-12-22', { projectId: 'thesis' })],
       entries: [
@@ -205,21 +207,17 @@ describe('what is on a day', () => {
     const shown = (hidden: string[]) =>
       overviewDays(week, sources({ ...everything, hidden }))['2026-12-22'];
     expect(titles(shown([]).items)).toEqual(['Anna', 'Dentist', 'Thesis todo']);
-    // Todos have no switch up there (an old saved one does nothing): theirs is with the
-    // day's own list, and the calendar itself can be had without them.
-    expect(titles(shown([FILTER_TODOS]).items)).toEqual(['Anna', 'Dentist', 'Thesis todo']);
-    const all = overviewDays(week, sources({ ...everything, hidden: [] }));
-    expect(titles(withoutTodos(all)['2026-12-22'].items)).toEqual(['Anna', 'Dentist']);
-    expect(withoutTodos(all)['2026-12-22']).toMatchObject({ holiday: true });
-    expect(titles(all['2026-12-22'].items)).toContain('Thesis todo');
+    expect(titles(shown([FILTER_TODOS]).items)).toEqual(['Anna', 'Dentist']);
     // Not the birthdays: their own switch, not the switch of the calendar they are in.
     expect(titles(shown([FILTER_BIRTHDAYS]).items)).not.toContain('Anna');
     expect(titles(shown([calendarFilter('birthdays')]).items)).toContain('Anna');
     expect(titles(shown([calendarFilter('home')]).items)).not.toContain('Dentist');
-    // Only the birthdays (the calendar itself then leaves the todos out).
-    const only = [FILTER_DAYS_OFF, calendarFilter('home')];
-    const onlyDays = withoutTodos(overviewDays(week, sources({ ...everything, hidden: only })));
-    expect(titles(onlyDays['2026-12-22'].items)).toEqual(['Anna']);
+    // Only the birthdays, and only the todos.
+    const only = [FILTER_TODOS, FILTER_DAYS_OFF, calendarFilter('home')];
+    expect(titles(shown(only).items)).toEqual(['Anna']);
+    expect(
+      titles(shown([FILTER_BIRTHDAYS, FILTER_DAYS_OFF, calendarFilter('home')]).items)
+    ).toEqual(['Thesis todo']);
     expect(shown(only)).toMatchObject({ holiday: false });
     expect(shown([])).toMatchObject({ holiday: true });
     expect(overviewDays(week, sources({ hidden: [FILTER_DAYS_OFF] }))['2026-12-25'].feiertag).toBe(
@@ -303,9 +301,6 @@ describe('days gone by show what was done, days to come what is due', () => {
     expect(todosLabel(days['2026-12-21'].items)).toBe('Todos done');
     expect(todosLabel(days['2026-12-23'].items)).toBe('Todos');
     expect(todosLabel(days['2026-12-26'].items)).toBe('Todos due');
-    // Without them the calendar keeps everything else of the day.
-    expect(withoutTodos(days)['2026-12-21'].items.map(item => item.title)).toEqual(['Dentist']);
-    expect(days['2026-12-21'].items.length).toBeGreaterThan(1);
   });
 
   test('the numbers tell done from due', () => {
@@ -509,24 +504,40 @@ describe('the switches above the calendar', () => {
   ];
   const filters = overviewFilters(calendars);
 
-  test('own entries, birthdays, days off, and one for each calendar that is shown', () => {
-    // None for todos or time blocks, none for a calendar of birthdays (they share one), and
-    // none for a calendar that is kept off the page.
+  test('own entries, birthdays, todos, days off, and one for each calendar imported', () => {
+    // None for a calendar of birthdays (they share one), and none for a calendar that only
+    // its birthdays are taken from.
     expect(filters.map(filter => filter.key)).toEqual([
       FILTER_LIFE,
       FILTER_BIRTHDAYS,
+      FILTER_TODOS,
       FILTER_DAYS_OFF,
       'calendar:a',
       'calendar:c',
     ]);
     // Two calendars with one name are told apart by where they come from.
-    expect(filters.slice(3).map(filter => filter.label)).toEqual([
+    expect(filters.slice(4).map(filter => filter.label)).toEqual([
       'Kalender · Exchange',
       'Kalender · Uni',
     ]);
     expect(filters[1]).toMatchObject({ label: 'Birthdays', color: BIRTHDAY_COLOR });
     // Without the Mac's calendars (a phone) there are no birthdays to switch.
-    expect(overviewFilters([]).map(filter => filter.key)).toEqual([FILTER_LIFE, FILTER_DAYS_OFF]);
+    expect(overviewFilters([]).map(filter => filter.key)).toEqual([
+      FILTER_LIFE,
+      FILTER_TODOS,
+      FILTER_DAYS_OFF,
+    ]);
+    // What is imported is chosen under Settings.
+    const chosen: Record<string, CalendarImport> = { a: 'none', b: 'none', c: 'none', d: 'all' };
+    expect(overviewFilters(calendars, chosen).map(filter => filter.key)).toEqual([
+      FILTER_LIFE,
+      FILTER_BIRTHDAYS,
+      FILTER_TODOS,
+      FILTER_DAYS_OFF,
+      'calendar:d',
+    ]);
+    const none: Record<string, CalendarImport> = { ...chosen, d: 'none' };
+    expect(overviewFilters(calendars, none)).toHaveLength(3);
   });
 
   test('a click hides or shows one', () => {
@@ -536,17 +547,28 @@ describe('the switches above the calendar', () => {
 
   test('"only" shows one alone, and again brings everything back', () => {
     const onlyBirthdays = onlyFilter([FILTER_LIFE], FILTER_BIRTHDAYS, filters);
-    expect(onlyBirthdays).toEqual([FILTER_LIFE, FILTER_DAYS_OFF, 'calendar:a', 'calendar:c']);
+    expect(onlyBirthdays).toEqual([
+      FILTER_LIFE,
+      FILTER_TODOS,
+      FILTER_DAYS_OFF,
+      'calendar:a',
+      'calendar:c',
+    ]);
     expect(onlyFilter(onlyBirthdays, FILTER_BIRTHDAYS, filters)).toEqual([]);
     // Another one takes over.
     expect(onlyFilter(onlyBirthdays, FILTER_LIFE, filters)).not.toContain(FILTER_LIFE);
   });
 
   test('a saved choice drops switches that are gone, once the calendars are known', () => {
-    // The switches todos and time blocks once had are gone too.
+    // The switch time blocks once had is gone too.
     const saved = ['blocks', FILTER_TODOS, FILTER_BIRTHDAYS, 'calendar:a', 'calendar:gone', 'junk'];
-    expect(knownHidden(saved, filters, true)).toEqual([FILTER_BIRTHDAYS, 'calendar:a']);
+    expect(knownHidden(saved, filters, true)).toEqual([
+      FILTER_TODOS,
+      FILTER_BIRTHDAYS,
+      'calendar:a',
+    ]);
     expect(knownHidden(saved, overviewFilters([]), false)).toEqual([
+      FILTER_TODOS,
       FILTER_BIRTHDAYS,
       'calendar:a',
       'calendar:gone',
@@ -566,7 +588,7 @@ describe('the switches above the calendar', () => {
   });
 });
 
-describe('birthdays, and calendars kept off the page', () => {
+describe('birthdays, and what is imported from a calendar', () => {
   const calendars = [
     { id: 'work', title: 'Arbeit', color: '#cb30e0', source: 'iCloud' },
     { id: 'private', title: 'Privat', color: '#34aadc', source: 'iCloud' },
@@ -607,8 +629,8 @@ describe('birthdays, and calendars kept off the page', () => {
     allDay('rent@2', '2026-03-01', '2026-03-02', 'uni'),
   ];
   const week = overviewDates('week', '2026-03-11');
-  const shown = (hidden: string[] = []) =>
-    overviewDays(week, sources({ entries, calendars, hidden, todayKey: '2026-03-09' }));
+  const shown = (hidden: string[] = [], imports: Record<string, CalendarImport> = {}) =>
+    overviewDays(week, sources({ entries, calendars, hidden, imports, todayKey: '2026-03-09' }));
 
   test('an all-day entry that comes back every year is a birthday, whatever calendar it is in', () => {
     expect(Array.from(birthdayItems(entries, calendars)).sort()).toEqual(['ada', 'anna']);
@@ -630,7 +652,22 @@ describe('birthdays, and calendars kept off the page', () => {
     expect(overviewStats(Object.values(days))).toMatchObject({ birthdays: 2, events: 3 });
   });
 
-  test('a calendar kept off the page shows nothing but its birthdays', () => {
+  test('a calendar gives everything, only its birthdays, or nothing', () => {
+    const [work, , contacts] = calendars;
+    // Where they start, and what is chosen instead.
+    expect(calendarImport(work, {})).toBe('birthdays');
+    expect(calendarImport(contacts, {})).toBe('all');
+    expect(calendarImport(work, { work: 'none' })).toBe('none');
+    const everything = shown([], { work: 'all', private: 'all' });
+    expect(titles(everything['2026-03-10'].items)).toEqual(['conference', 'standup@1', 'dinner@1']);
+    expect(titles(everything['2026-03-13'].items)).toEqual(['team day']);
+    const nothing = shown([], { work: 'none', contacts: 'none', uni: 'none' });
+    expect(Object.values(nothing).flatMap(day => day.items)).toEqual([]);
+    const noConference = shown([], { uni: 'birthdays' });
+    expect(titles(noConference['2026-03-10'].items)).toEqual([]);
+  });
+
+  test('from Arbeit and Privat only the birthdays are taken at first', () => {
     const days = shown();
     // Tuesday has a meeting and a dinner in them, Friday an all-day entry.
     expect(titles(days['2026-03-10'].items)).toEqual(['conference']);

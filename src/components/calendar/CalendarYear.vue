@@ -49,7 +49,8 @@ div.ovy(:style="{ '--date-lines': dateLines }")
             v-if="cell.inMonth"
             :key="cell.date"
             type="button"
-            :class="cell.classes"
+            :data-date="cell.date"
+            :class="[cell.classes, { 'ovy-day--marked': isMarked(cell.date) }]"
             :style="cell.style"
             :title="cell.title"
             :aria-label="cell.title"
@@ -114,6 +115,8 @@ export default {
     // The photos of the own entries that have arrived: a url for each photo id.
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
+    // Days marked for a new entry (first and last), or none.
+    marked: { type: Object as PropType<{ from: string; to: string } | null>, default: null },
     today: { type: String, required: true },
   },
   data() {
@@ -178,6 +181,9 @@ export default {
     },
   },
   methods: {
+    isMarked(date: string): boolean {
+      return Boolean(this.marked && this.marked.from <= date && date <= this.marked.to);
+    },
     cell(date: string) {
       const day = this.days[date] as OverviewDay | undefined;
       const value = moment(date, DATE_FORMAT);
@@ -645,6 +651,14 @@ export default {
 .ovy-day--selected,
 .ovy-day--selected:hover {
   box-shadow: 0 0 0 2px var(--ov-panel-solid), 0 0 0 4px var(--ov-ink);
+  z-index: 1;
+}
+
+// Marked for a new entry.
+.ovy-day.ovy-day--marked {
+  --heat: color-mix(in srgb, var(--ov-life) 45%, var(--ov-tint-base));
+
+  box-shadow: 0 0 0 2px var(--ov-life);
   z-index: 1;
 }
 

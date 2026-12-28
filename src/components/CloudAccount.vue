@@ -44,9 +44,14 @@ div.cloud-account(v-if="cloud.available")
           button.btn.btn-outline-secondary.btn-sm(type="button" :disabled="signingOut" @click="signOut")
             | {{ signingOut ? 'Signing out…' : 'Sign out' }}
 
+    //- The hosted page takes its settings from the Mac, but for the calendars it imports.
+    section.cloud-account-settings(v-if="hosted" aria-labelledby="cloud-account-hosted-title")
+      strong#cloud-account-hosted-title Settings
+      calendar-import
+
     background-pictures(v-if="cloud.canUse")
 
-    //- The Mac's own page has settings (the hosted page takes its settings from the Mac).
+    //- The Mac's own page has a Settings page.
     section.cloud-account-settings(v-if="settingsGroups.length > 0" aria-labelledby="cloud-account-settings-title")
       strong#cloud-account-settings-title Settings
       ul.cloud-account-settings-list
@@ -61,6 +66,7 @@ div.cloud-account(v-if="cloud.available")
 </template>
 
 <script lang="ts">
+import 'vue-awesome/icons/calendar-alt';
 import 'vue-awesome/icons/chevron-right';
 import 'vue-awesome/icons/code';
 import 'vue-awesome/icons/cog';
@@ -72,6 +78,7 @@ import 'vue-awesome/icons/user-lock';
 import 'vue-awesome/icons/user-shield';
 import BackgroundPictures from '~/components/BackgroundPictures.vue';
 import CloudSignInForm from '~/components/CloudSignInForm.vue';
+import CalendarImport from '~/components/calendar/CalendarImport.vue';
 import { useCloudStore } from '~/stores/cloud';
 import { IS_CLOUD_BUILD } from '~/sync/config';
 
@@ -79,6 +86,12 @@ import { IS_CLOUD_BUILD } from '~/sync/config';
 const SETTINGS_GROUPS = [
   { id: 'general', label: 'General', icon: 'cog', help: 'Start of the day, landing page, hints' },
   { id: 'appearance', label: 'Appearance', icon: 'palette', help: 'Theme and chart colours' },
+  {
+    id: 'calendars',
+    label: 'Calendars',
+    icon: 'calendar-alt',
+    help: 'Which ones the Calendar page imports',
+  },
   {
     id: 'categorization',
     label: 'Categorization',
@@ -93,11 +106,12 @@ const SETTINGS_GROUPS = [
 // person once signed in), keep background pictures, and get to the settings.
 export default {
   name: 'CloudAccount',
-  components: { BackgroundPictures, CloudSignInForm },
+  components: { BackgroundPictures, CalendarImport, CloudSignInForm },
   data() {
     return {
       open: false,
       signingOut: false,
+      hosted: IS_CLOUD_BUILD,
       // The hosted page has no Settings page.
       settingsGroups: IS_CLOUD_BUILD ? [] : SETTINGS_GROUPS,
     };

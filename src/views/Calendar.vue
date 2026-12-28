@@ -69,10 +69,18 @@ div.ov-page(:class="'ov-page--' + mode")
         :aria-label="filter.alone ? 'Show everything again' : 'Show only ' + filter.label"
         @click="onlyFilter(filter.key)"
       ) {{ filter.alone ? 'all' : 'only' }}
-    button.ov-filter-reset(v-if="hidden.length > 0" type="button" @click="showAll") Show all
+    button.ov-filter-reset(v-if="anyOff" type="button" @click="showAll") Show all
 
   p.ov-notice(v-if="deviceOnly" role="status")
     | Your own entries are kept on this device only. Sign in (the profile, top right) to keep them everywhere.
+
+  p.ov-notice(v-if="photoProblem" role="alert") {{ photoProblem }}
+    button.ov-notice-button(type="button" @click="photoProblem = ''") OK
+
+  //- Marking several days without dragging (on a phone): the first is picked, now the last.
+  p.ov-notice.ov-notice--mark(v-if="picking" role="status")
+    | Now pick the last day, starting from {{ markedFirst }}.
+    button.ov-notice-button(type="button" @click="stopMarking") Cancel
 
   //- On a wide window the calendar reaches down to the window's edge.
   div.ov-layout(
@@ -80,15 +88,17 @@ div.ov-page(:class="'ov-page--' + mode")
     :class="{ 'ov-layout--fit': fitHeight > 0 }"
     :style="fitHeight > 0 ? { minHeight: fitHeight + 'px' } : null"
   )
-    main.ov-main
+    //- With a mouse, a drag from one day to another marks the days between.
+    main.ov-main(ref="main" @pointerdown="startMarking")
       calendar-year(
         v-if="mode === 'year'"
         :months="months"
-        :days="gridDays"
+        :days="days"
         :worked="worked"
         :shade="shade"
         :photos="photos"
         :selected="selected"
+        :marked="marked"
         :today="todayKey"
         @select="select"
         @open-month="openMonth"
@@ -97,9 +107,10 @@ div.ov-page(:class="'ov-page--' + mode")
       calendar-month(
         v-else-if="mode === 'month'"
         :weeks="weeks"
-        :days="gridDays"
+        :days="days"
         :photos="photos"
         :selected="selected"
+        :marked="marked"
         :today="todayKey"
         @select="select"
         @open-week="openWeek"
@@ -107,16 +118,16 @@ div.ov-page(:class="'ov-page--' + mode")
       calendar-week(
         v-else
         :dates="dates"
-        :days="shownAlone ? gridDays : days"
+        :days="days"
         :worked="worked"
         :photos="photos"
-        :todos-hidden="todosHidden"
         :selected="selected"
+        :marked="marked"
         :today="todayKey"
         @select="select"
         @edit="openEditor"
         @add="addOn"
-        @todos-hidden="setTodosHidden"
+        @toggle-todos="toggleTodos"
       )
     //- The week shows everything on its days itself, and takes the whole width.
     aside.ov-side(v-if="mode !== 'week'" ref="side")
@@ -130,7 +141,8 @@ div.ov-page(:class="'ov-page--' + mode")
         :todos-hidden="todosHidden"
         @edit="openEditor"
         @add="openEditor()"
-        @todos-hidden="setTodosHidden"
+        @mark="pickSpan"
+        @toggle-todos="toggleTodos"
       )
 
   p.ov-hint(ref="hint")
@@ -141,7 +153,8 @@ div.ov-page(:class="'ov-page--' + mode")
   calendar-event-form(
     v-model="editorOpen"
     :event="editing"
-    :date="selected"
+    :date="marked ? marked.from : selected"
+    :until="marked ? marked.to : selected"
     :photo-url="editing && editing.photoId ? photos[editing.photoId] || '' : ''"
     :can-photo="canPhoto"
     :saving="saving"
@@ -164,12 +177,13 @@ import CalendarWeek from '~/components/calendar/CalendarWeek.vue';
 import CalendarYear from '~/components/calendar/CalendarYear.vue';
 import { useSettingsStore } from '~/stores/settings';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
+import { calendarImports } from '~/sync/calendarImport';
 import {
+  addCalendarPhoto,
   calendarPhotos,
   canKeepPhotos,
   loadCalendarPhotos,
   removeCalendarPhoto,
-  uploadCalendarPhoto,
 } from '~/sync/calendarPhotos';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
@@ -198,7 +212,6 @@ import {
   toggleFilter,
   weekLabel,
   weekNumbersLabel,
-  withoutTodos,
   workedMinutes,
   yearMonths,
 } from '~/util/calendarOverview';
@@ -214,6 +227,8 @@ import {
 import {
   LIFE_EVENTS_KEY,
   LifeEvent,
+  lifeEventDays,
+  lifeEventWhen,
   mergeLifeEvents,
   newLifeEventId,
   normalizeLifeEvents,
@@ -240,7 +255,8 @@ const MODE_STORAGE_KEY = 'focusfrog.calendar.view';
 const SHADE_STORAGE_KEY = 'focusfrog.calendar.shade';
 // What this page's filters hide (the keys of overviewFilters).
 const HIDDEN_STORAGE_KEY = 'focusfrog.calendar.hidden';
-// Whether a day's todos are hidden ('1') or shown ('0'): the switch is with the day's list.
+// Where the choice for the todos was kept while they had no switch among the filters: read
+// once, then they are one of the filters again.
 const TODOS_HIDDEN_STORAGE_KEY = 'focusfrog.calendar.todosHidden';
 // Kept by Time Blocking and only read here: the calendars its sidebar hides (this page
 // starts with the same ones hidden).
@@ -310,6 +326,15 @@ interface EventDraft {
   removePhoto: boolean;
 }
 
+// Days in a row, both included.
+interface DaySpan {
+  from: string;
+  to: string;
+}
+
+const spanOf = (a: string, b: string): DaySpan =>
+  a <= b ? { from: a, to: b } : { from: b, to: a };
+
 const sameEvents = (a: LifeEvent[], b: LifeEvent[]) => JSON.stringify(a) === JSON.stringify(b);
 
 function initialMode(): OverviewMode {
@@ -322,20 +347,17 @@ function initialShade(): Shade {
   return SHADES.includes(saved) ? saved : 'events';
 }
 
-// The saved filters; the first time, the calendars Time Blocking hides. Todos used to have
-// a switch among them (theirs is now with the day's list, see initialTodosHidden), and so
-// had time blocks, which are no longer on this page.
+// The saved filters; the first time, the calendars Time Blocking hides. (Time blocks once
+// had a switch here; they are no longer on this page.)
 function initialHidden(): string[] {
-  if (readPreference(HIDDEN_STORAGE_KEY) !== null) {
-    return savedIds(HIDDEN_STORAGE_KEY).filter(key => key !== FILTER_TODOS && key !== 'blocks');
-  }
-  return savedIds(HIDDEN_CALENDARS_STORAGE_KEY).map(calendarFilter);
-}
-
-// The saved choice; before there was one, whether the old switch above the calendar hid them.
-function initialTodosHidden(): boolean {
-  const saved = readPreference(TODOS_HIDDEN_STORAGE_KEY);
-  return saved === null ? savedIds(HIDDEN_STORAGE_KEY).includes(FILTER_TODOS) : saved === '1';
+  const hidden =
+    readPreference(HIDDEN_STORAGE_KEY) !== null
+      ? savedIds(HIDDEN_STORAGE_KEY).filter(key => key !== 'blocks')
+      : savedIds(HIDDEN_CALENDARS_STORAGE_KEY).map(calendarFilter);
+  const todos = readPreference(TODOS_HIDDEN_STORAGE_KEY);
+  if (!todos) return hidden;
+  const others = hidden.filter(key => key !== FILTER_TODOS);
+  return todos === '1' ? [...others, FILTER_TODOS] : others;
 }
 
 export default {
@@ -375,9 +397,15 @@ export default {
       feed: null as CalendarFeed | null,
       feedRequest: 0,
       feedTimer: 0,
-      // What the filters hide, and whether the days' todos are hidden.
+      // What the filters hide.
       hidden: initialHidden(),
-      todosHidden: initialTodosHidden(),
+      // Days marked for a new entry, by dragging across them or by picking the first and the
+      // last; `markFrom` is where a drag began.
+      marked: null as DaySpan | null,
+      markFrom: '',
+      picking: false,
+      // A photo the cloud refused after its entry was saved.
+      photoProblem: '',
       // The height that brings the calendar down to the window's edge (0: not stretched).
       fitHeight: 0,
       modeOptions: [
@@ -414,6 +442,7 @@ export default {
         projects: this.projects,
         entries: this.feed ? this.feed.events : [],
         calendars: this.feed ? this.feed.calendars : [],
+        imports: calendarImports.choices,
         hidden: this.hidden,
         holidays: new Set(
           (this.holidayList as HolidayDay[]).filter(each => each.counted).map(each => each.date)
@@ -422,14 +451,15 @@ export default {
         startOfDay: this.startOfDay,
       });
     },
-    // One switch is shown alone ("only birthdays").
-    shownAlone(): boolean {
-      return (this.filterChips as { alone: boolean }[]).some(chip => chip.alone);
+    // The heading of a day's todos is the Todos switch once more.
+    todosHidden(): boolean {
+      return (this.hidden as string[]).includes(FILTER_TODOS);
     },
-    // The calendar itself: without the todos when their list is hidden, or when one switch
-    // is shown alone. The picked day's own list keeps them, under its own switch.
-    gridDays(): Record<string, OverviewDay> {
-      return this.todosHidden || this.shownAlone ? withoutTodos(this.days) : this.days;
+    anyOff(): boolean {
+      return (this.filterChips as { off: boolean }[]).some(chip => chip.off);
+    },
+    markedFirst(): string {
+      return this.marked ? moment(this.marked.from, DATE_FORMAT).format('ddd, MMM D') : '';
     },
     // The photos of the own entries that have arrived: a url for each photo id.
     photos(): Record<string, string> {
@@ -439,7 +469,7 @@ export default {
       return (this.events as LifeEvent[]).map(event => event.photoId).filter(Boolean);
     },
     filters(): OverviewFilter[] {
-      return overviewFilters(this.feed ? this.feed.calendars : []);
+      return overviewFilters(this.feed ? this.feed.calendars : [], calendarImports.choices);
     },
     // The switches: which are off, and which one is shown alone.
     filterChips() {
@@ -472,7 +502,7 @@ export default {
     ownDays(): OverviewDay[] {
       return (this.dates as string[])
         .filter(date => rangeHolds(this.mode, this.selected, date))
-        .map(date => this.gridDays[date]);
+        .map(date => this.days[date]);
     },
     stats(): OverviewStats {
       return overviewStats(this.ownDays);
@@ -504,6 +534,10 @@ export default {
       return overviewTitle(this.mode, this.selected);
     },
     subtitle(): string {
+      const marked = this.marked as DaySpan | null;
+      if (marked && marked.from !== marked.to) {
+        return `${lifeEventWhen(marked)} · ${lifeEventDays(marked)} days`;
+      }
       if (this.mode === 'week') return weekLabel(this.selected);
       if (this.mode === 'month') {
         return weekNumbersLabel((this.weeks as MonthWeek[]).map(week => week.week));
@@ -529,10 +563,10 @@ export default {
     },
     hint(): string {
       const keys = `← → to browse, T for this ${this.mode}, Y M W to switch, N for a new entry`;
-      if (this.mode === 'week') return `Everything on each day, in order · ${keys}`;
+      if (this.mode === 'week') return `Drag across days to mark a timespan · ${keys}`;
       const zoom =
         this.mode === 'year' ? 'a month’s name to open it' : 'a week number to open that week';
-      return `Click a day to see what is on it, ${zoom} · ${keys}`;
+      return `Click a day to see what is on it, drag across days to mark a timespan, ${zoom} · ${keys}`;
     },
     // Hours are known per day only since the Mac began to keep day sums: say so when the
     // view starts before that, or its total would look too small.
@@ -558,10 +592,17 @@ export default {
     photoIds(ids: string[]) {
       loadCalendarPhotos(ids);
     },
+    // The marked days belong to the form: closed, saved or not, they are let go.
+    editorOpen(isOpen: boolean) {
+      if (!isOpen) this.marked = null;
+    },
   },
   mounted() {
-    // What the old switch above the calendar said is kept, once, as the new switch's choice.
-    if (readPreference(TODOS_HIDDEN_STORAGE_KEY) === null) this.setTodosHidden(this.todosHidden);
+    // The choice for the todos moved in with the other filters (initialHidden).
+    if (readPreference(TODOS_HIDDEN_STORAGE_KEY)) {
+      this.setHidden(this.hidden);
+      writePreference(TODOS_HIDDEN_STORAGE_KEY, '');
+    }
     void this.loadSources();
     for (const key of ['todos', 'todoProjects', DAY_SUMS_KEY, MANUAL_WORK_SERVER_KEY] as const) {
       this.$once(
@@ -593,6 +634,7 @@ export default {
   beforeDestroy() {
     if (this.feedTimer) window.clearInterval(this.feedTimer);
     if (this.todayTimer) window.clearInterval(this.todayTimer);
+    this.stopMarking();
     window.removeEventListener('focus', this.refresh);
     window.removeEventListener('keydown', this.handleKeydown);
     window.removeEventListener('resize', this.fitToWindow);
@@ -669,8 +711,8 @@ export default {
       this.canPhoto = canKeepPhotos();
       this.editorOpen = true;
     },
-    // The photo first: without it the entry would point at nothing. The photo it replaces
-    // goes last, when the entry no longer needs it.
+    // The photo is handed over first, so the cloud gets it before the entry that names it;
+    // neither is waited for: both show here at once and are sent behind the closed form.
     async saveEvent(draft: EventDraft) {
       if (this.saving) return;
       this.saving = true;
@@ -678,9 +720,8 @@ export default {
       try {
         const known = (this.events as LifeEvent[]).find(event => event.id === draft.id);
         const before = known ? known.photoId : '';
-        let photoId = before;
-        if (draft.file) photoId = await uploadCalendarPhoto(draft.file);
-        else if (draft.removePhoto) photoId = '';
+        const added = draft.file ? await addCalendarPhoto(draft.file) : null;
+        const photoId = added ? added.id : draft.removePhoto ? '' : before;
         const now = new Date().toISOString();
         const event: LifeEvent = {
           // Whatever else the entry holds stays with it.
@@ -701,7 +742,13 @@ export default {
           event,
         ]);
         await this.saveEvents();
-        if (before && before !== photoId) void removeCalendarPhoto(before);
+        if (added) {
+          // The photo it replaces goes once the new one is safely there.
+          added.stored.then(
+            () => before && removeCalendarPhoto(before),
+            () => this.dropPhoto(event.id, added.id, before)
+          );
+        } else if (before && !photoId) void removeCalendarPhoto(before);
         this.editorOpen = false;
         // The calendar goes to the entry, unless the picked day is one of its days.
         if (this.selected < event.from || this.selected > event.to) this.selected = event.from;
@@ -711,6 +758,20 @@ export default {
       } finally {
         this.saving = false;
       }
+    },
+    // The cloud refused a photo: its entry goes back to the one before it (or to none), rather
+    // than naming a photo that is nowhere.
+    async dropPhoto(eventId: string, photoId: string, before: string) {
+      void removeCalendarPhoto(photoId);
+      if (this._isDestroyed) return;
+      const known = (this.events as LifeEvent[]).find(event => event.id === eventId);
+      if (!known || known.photoId !== photoId) return;
+      this.photoProblem = `The photo of “${known.title}” could not be kept. The entry itself is saved.`;
+      this.events = normalizeLifeEvents([
+        ...(this.events as LifeEvent[]).filter(event => event.id !== eventId),
+        { ...known, photoId: before, updatedAt: new Date().toISOString() },
+      ]);
+      await this.saveEvents();
     },
     async removeEvent(id: string) {
       const known = (this.events as LifeEvent[]).find(event => event.id === id);
@@ -765,9 +826,57 @@ export default {
     showAll() {
       this.setHidden([]);
     },
-    setTodosHidden(hidden: boolean) {
-      this.todosHidden = hidden;
-      writePreference(TODOS_HIDDEN_STORAGE_KEY, hidden ? '1' : '0');
+    toggleTodos() {
+      this.toggleFilter(FILTER_TODOS);
+    },
+    // The day under a point of the calendar, '' for none.
+    dayAt(element: Element | null): string {
+      const main = this.$refs.main as HTMLElement | undefined;
+      const day = element ? (element.closest('[data-date]') as HTMLElement | null) : null;
+      return (day && main && main.contains(day) && day.dataset.date) || '';
+    },
+    // A finger scrolls the page: it marks days with pickSpan instead.
+    startMarking(event: PointerEvent) {
+      if (event.button !== 0 || event.pointerType === 'touch' || this.picking) return;
+      this.markFrom = this.dayAt(event.target as Element);
+      if (!this.markFrom) return;
+      window.addEventListener('pointermove', this.moveMarking);
+      window.addEventListener('pointerup', this.endMarking);
+      window.addEventListener('pointercancel', this.stopMarking);
+    },
+    moveMarking(event: PointerEvent) {
+      const date = this.dayAt(document.elementFromPoint(event.clientX, event.clientY));
+      // Still on the first day it is a click, not a drag.
+      if (!date || (date === this.markFrom && !this.marked)) return;
+      const span = spanOf(this.markFrom, date);
+      if (this.marked && this.marked.from === span.from && this.marked.to === span.to) return;
+      this.marked = span;
+      window.getSelection()?.removeAllRanges();
+    },
+    endMarking() {
+      const marked = this.marked as DaySpan | null;
+      this.stopMarking();
+      if (!marked || marked.from === marked.to) return;
+      this.marked = marked;
+      this.openEditor();
+    },
+    stopMarking() {
+      window.removeEventListener('pointermove', this.moveMarking);
+      window.removeEventListener('pointerup', this.endMarking);
+      window.removeEventListener('pointercancel', this.stopMarking);
+      this.markFrom = '';
+      this.picking = false;
+      this.marked = null;
+    },
+    // Without dragging: from the picked day to the next one that is picked.
+    pickSpan() {
+      this.marked = { from: this.selected, to: this.selected };
+      this.picking = true;
+      if (isNarrow()) {
+        this.$nextTick(() =>
+          (this.$refs.main as HTMLElement | undefined)?.scrollIntoView({ block: 'center' })
+        );
+      }
     },
     // The height that takes the calendar down to the window's edge: the window, less what is
     // above the calendar and what the page keeps under it (the hint, paddings, margins).
@@ -793,6 +902,12 @@ export default {
       if (fitted !== this.fitHeight) this.fitHeight = fitted;
     },
     select(date: string) {
+      if (this.picking && this.marked) {
+        this.picking = false;
+        this.marked = spanOf(this.marked.from, date);
+        this.openEditor();
+        return;
+      }
       this.selected = date;
       if (!isNarrow()) return;
       // The details are under the calendar: far away in a year, so its days open their
@@ -844,7 +959,8 @@ export default {
       }
       const modes: Record<string, OverviewMode> = { y: 'year', m: 'month', w: 'week' };
       const key = event.key.toLowerCase();
-      if (key === 'arrowleft') this.shift(-1);
+      if (key === 'escape' && (this.markFrom || this.picking)) this.stopMarking();
+      else if (key === 'arrowleft') this.shift(-1);
       else if (key === 'arrowright') this.shift(1);
       else if (key === 't') this.goToday();
       else if (key === 'n') this.openEditor();
@@ -1193,6 +1309,21 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
   color: var(--ov-ink) !important;
   font-size: 0.8rem;
   font-weight: 650;
+}
+
+.ov-notice--mark {
+  border-left-color: var(--ov-life);
+  background: color-mix(in srgb, var(--ov-life) 14%, transparent);
+}
+
+.ov-notice-button {
+  margin-left: 0.6rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ov-accent-ink) !important;
+  font-weight: 800;
+  cursor: pointer;
 }
 
 .ov-layout {

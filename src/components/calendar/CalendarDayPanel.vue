@@ -48,14 +48,14 @@ section.ovd(aria-live="polite" :aria-label="longDate")
           | {{ meta(item) }}
   p.ovd-empty(v-else-if="ownEntries.length === 0 && todoItems.length === 0") {{ emptyText }}
 
-  //- The day's todos, apart from the rest, with their own switch: shown or hidden. While
-  //- they are hidden the switch stays, also on a day without todos: it is the way back.
+  //- The day's todos, apart from the rest. Their heading is the Todos switch above the
+  //- calendar once more; while they are hidden it stays, as the way back.
   div.ovd-todos(v-if="todoItems.length > 0 || todosHidden")
     button.ovd-todos-head(
       type="button"
       :aria-expanded="todosHidden ? 'false' : 'true'"
       :title="todosHidden ? 'Show the todos' : 'Hide the todos'"
-      @click="$emit('todos-hidden', !todosHidden)"
+      @click="$emit('toggle-todos')"
     )
       icon.ovd-todos-icon(name="tasks" scale="0.72")
       span.ovd-todos-title {{ todosTitle }}
@@ -80,9 +80,13 @@ section.ovd(aria-live="polite" :aria-label="longDate")
   button.ovd-open(type="button" @click="$emit('add')")
     icon(name="plus" scale="0.8")
     span.ovd-open-text Add to this day
+  button.ovd-mark(type="button" @click="$emit('mark')")
+    icon(name="arrows-alt-h" scale="0.75")
+    span.ovd-open-text Mark several days
 </template>
 
 <script lang="ts">
+import 'vue-awesome/icons/arrows-alt-h';
 import 'vue-awesome/icons/birthday-cake';
 import 'vue-awesome/icons/calendar';
 import 'vue-awesome/icons/check';
@@ -575,5 +579,27 @@ export default {
 
 .ovd-open-text {
   color: inherit !important;
+}
+
+.ovd-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: -0.4rem;
+  padding: 0.35rem 0.7rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ov-muted) !important;
+  font-size: 0.8rem;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.ovd-mark:hover,
+.ovd-mark:focus-visible {
+  background: var(--ov-well);
+  color: var(--ov-ink) !important;
 }
 </style>

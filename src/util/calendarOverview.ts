@@ -216,6 +216,8 @@ export interface OverviewSources {
   // an entry can be seen to come back every year.
   entries: CalendarEntry[];
   calendars: CalendarInfo[];
+  // What is taken from each calendar, by its id (see calendarImport).
+  imports: Record<string, CalendarImport>;
   // What the page's filters hide: the keys of overviewFilters.
   hidden: string[];
   // The days off (see util/timeOff).
@@ -230,7 +232,7 @@ export interface OverviewSources {
 export const FILTER_LIFE = 'life';
 // Birthdays, from whichever calendar (see birthdayItems).
 export const FILTER_BIRTHDAYS = 'birthdays';
-// Todos have no switch above the calendar: theirs is with the day's own list (withoutTodos).
+// Todos, done and due. The heading of a day's own list is the same switch.
 export const FILTER_TODOS = 'todos';
 // Feiertage and holidays.
 export const FILTER_DAYS_OFF = 'daysOff';
@@ -240,9 +242,12 @@ export const calendarFilter = (calendarId: string) => `calendar:${calendarId}`;
 
 export const BIRTHDAY_COLOR = '#8e24aa';
 
-// Calendars the owner keeps off this page altogether: no entries, no switch. Named by title
-// and account, since a calendar's id differs from Mac to Mac. Their birthdays still show.
-const LEFT_OUT_CALENDARS = [
+// What the page takes from a calendar: everything, only its birthdays, or nothing.
+export type CalendarImport = 'all' | 'birthdays' | 'none';
+
+// Calendars that start with only their birthdays taken. Named by title and account, since a
+// calendar's id differs from Mac to Mac.
+const BIRTHDAYS_ONLY_AT_FIRST = [
   { title: 'Arbeit', source: 'iCloud' },
   { title: 'Privat', source: 'iCloud' },
 ];
@@ -250,10 +255,18 @@ const LEFT_OUT_CALENDARS = [
 const sameText = (a: string, b: string) =>
   a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
-export const isLeftOutCalendar = (calendar: CalendarInfo) =>
-  LEFT_OUT_CALENDARS.some(
+// The choice made under Settings (by calendar id), or where the calendar starts.
+export function calendarImport(
+  calendar: CalendarInfo,
+  choices: Record<string, CalendarImport>
+): CalendarImport {
+  if (choices[calendar.id]) return choices[calendar.id];
+  return BIRTHDAYS_ONLY_AT_FIRST.some(
     each => sameText(each.title, calendar.title) && sameText(each.source, calendar.source)
-  );
+  )
+    ? 'birthdays'
+    : 'all';
+}
 
 // A calendar of birthdays: the Mac's own (from Contacts), or an account's "Geburtstage".
 export const isBirthdayCalendar = (calendar: CalendarInfo) =>
@@ -261,7 +274,7 @@ export const isBirthdayCalendar = (calendar: CalendarInfo) =>
 
 // A calendar of public holidays: subscribed to, or named so. Its entries come back every
 // year too, and are no birthdays.
-const isHolidayCalendar = (calendar: CalendarInfo) =>
+export const isHolidayCalendar = (calendar: CalendarInfo) =>
   /feiertag|holiday|ferien/i.test(calendar.title) || /subscri|abonn/i.test(calendar.source);
 
 // What all the times a repeating entry happens have in common: the Mac's helper names each
@@ -305,12 +318,15 @@ export interface OverviewFilter {
 }
 
 // The switches above the calendar: own entries, birthdays (where the Mac's calendars are
-// read), days off, and one for each of the Mac's other calendars. The calendars of birthdays
-// are behind the one Birthdays switch, and those kept off this page have none. Two calendars
-// with the same name are told apart by where they come from.
-export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
+// read), todos, days off, and one for each of the Mac's other calendars that is imported. The
+// calendars of birthdays are behind the one Birthdays switch. Two calendars with the same
+// name are told apart by where they come from.
+export function overviewFilters(
+  calendars: CalendarInfo[],
+  imports: Record<string, CalendarImport> = {}
+): OverviewFilter[] {
   const shown = calendars.filter(
-    calendar => !isBirthdayCalendar(calendar) && !isLeftOutCalendar(calendar)
+    calendar => !isBirthdayCalendar(calendar) && calendarImport(calendar, imports) === 'all'
   );
   const titles = new Map<string, number>();
   shown.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
@@ -321,7 +337,7 @@ export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
       color: '#039be5',
       hint: 'What you added here yourself',
     },
-    ...(calendars.length > 0
+    ...(calendars.some(calendar => calendarImport(calendar, imports) !== 'none')
       ? [
           {
             key: FILTER_BIRTHDAYS,
@@ -331,6 +347,7 @@ export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
           },
         ]
       : []),
+    { key: FILTER_TODOS, label: 'Todos', color: '#7c3aed', hint: 'Done, and due on a day' },
     { key: FILTER_DAYS_OFF, label: 'Days off', color: '#d97706', hint: 'Feiertage and holidays' },
     ...shown.map(calendar => ({
       key: calendarFilter(calendar.id),
@@ -439,12 +456,14 @@ export function overviewDays(
 
   const projects = new Map(sources.projects.map(project => [project.id, project]));
 
-  // The Mac's calendars. A birthday is shown as one, whatever calendar it is in; the rest of
-  // a calendar that is kept off this page is not shown.
+  // The Mac's calendars, as far as they are imported. A birthday is shown as one, whatever
+  // calendar it is in.
   const calendars = new Map(sources.calendars.map(calendar => [calendar.id, calendar]));
   const birthdays = birthdayItems(sources.entries, sources.calendars);
   const isBirthday = (entry: CalendarEntry) => birthdays.has(calendarItemId(entry));
-  const leftOut = new Set(sources.calendars.filter(isLeftOutCalendar).map(each => each.id));
+  const imports = new Map(
+    sources.calendars.map(each => [each.id, calendarImport(each, sources.imports)])
+  );
   const firstDate = dates[0] || '';
   const afterLast = dates.length
     ? day(dates[dates.length - 1])
@@ -454,8 +473,10 @@ export function overviewDays(
   const entries = sources.entries.filter(entry => {
     // All of the Mac's entries are here: those of other days are set aside first.
     if (entry.allDay && (entry.start >= afterLast || entry.end <= firstDate)) return false;
+    const taken = imports.get(entry.calendarId) || 'all';
+    if (taken === 'none') return false;
     if (isBirthday(entry)) return !hidden.has(FILTER_BIRTHDAYS);
-    return !leftOut.has(entry.calendarId) && !hidden.has(calendarFilter(entry.calendarId));
+    return taken === 'all' && !hidden.has(calendarFilter(entry.calendarId));
   });
   const calendarItem = (entry: CalendarEntry, date: string, start: number, end: number) => {
     const calendar = calendars.get(entry.calendarId);
@@ -494,7 +515,7 @@ export function overviewDays(
   // Todos. Up to today: on the day they were finished. From today on: on the day they are
   // due, if they are still open and do not repeat (a repeating one is routine, not a plan).
   const offset = timeToMinutes(sources.startOfDay) || 0;
-  sources.todos.forEach(todo => {
+  (hidden.has(FILTER_TODOS) ? [] : sources.todos).forEach(todo => {
     const project = projects.get(todo.projectId);
     const item = {
       kind: 'todo' as const,
@@ -542,15 +563,6 @@ export function overviewDays(
 
   dates.forEach(date => days[date].items.sort(byTime));
   return days;
-}
-
-// The same days without their todos, for when the day's todo list is hidden.
-export function withoutTodos(days: Record<string, OverviewDay>): Record<string, OverviewDay> {
-  const result: Record<string, OverviewDay> = {};
-  Object.keys(days).forEach(date => {
-    result[date] = { ...days[date], items: days[date].items.filter(item => item.kind !== 'todo') };
-  });
-  return result;
 }
 
 // What a day's todos are called together: done on a day gone by, due on a day to come.

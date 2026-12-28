@@ -327,16 +327,29 @@ export async function readCloudImagesWithPrefix(
   }
 }
 
-export async function writeCloudImage(id: string, photo: ResizedImage): Promise<boolean> {
+// Hands a photo to Firestore, which keeps it on this device and sends it by itself, also
+// after a reload or once there is a connection again, before anything saved after it.
+// `stored` settles when the server has answered; null when the owner is not signed in.
+export async function queueCloudImage(
+  id: string,
+  photo: ResizedImage
+): Promise<{ stored: Promise<void> } | null> {
   const image = await visionImageRef(id);
-  if (!image) return false;
-  const write = image.api.setDoc(image.ref, {
+  if (!image) return null;
+  const stored = image.api.setDoc(image.ref, {
     ...photo,
     updatedAt: new Date().toISOString(),
     device: deviceId(),
   });
-  trackWrite(write);
-  await write;
+  trackWrite(stored);
+  return { stored };
+}
+
+// The same, waiting until the server has it.
+export async function writeCloudImage(id: string, photo: ResizedImage): Promise<boolean> {
+  const queued = await queueCloudImage(id, photo);
+  if (!queued) return false;
+  await queued.stored;
   return true;
 }
 

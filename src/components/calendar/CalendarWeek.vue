@@ -14,7 +14,12 @@ div.ovw-wrap
     )
       span.ovw-band-title {{ band.title }}
   div.ovw
-    section.ovw-day(v-for="column in columns" :key="column.date" :class="column.classes")
+    section.ovw-day(
+      v-for="column in columns"
+      :key="column.date"
+      :data-date="column.date"
+      :class="[column.classes, { 'ovw-day--marked': isMarked(column.date) }]"
+    )
       button.ovw-head(
         type="button"
         :aria-label="column.long"
@@ -53,31 +58,29 @@ div.ovw-wrap
               icon.ovw-item-repeat(v-if="item.repeating" name="redo" scale="0.5")
             span.ovw-item-title {{ item.title }}
             span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
-        //- The day's todos last, under a heading that folds them away (on every day at once).
+        //- The day's todos last, under a heading that hides them (as the Todos switch does).
         button.ovw-todos(
           v-if="column.todos.length > 0"
           type="button"
-          :aria-expanded="todosHidden ? 'false' : 'true'"
-          :title="todosHidden ? 'Show the todos' : 'Hide the todos'"
-          @click="$emit('todos-hidden', !todosHidden)"
+          title="Hide the todos"
+          @click="$emit('toggle-todos')"
         )
           span.ovw-todos-title {{ column.todosTitle }}
           span.ovw-todos-count {{ column.todos.length }}
-          icon.ovw-todos-arrow(:name="todosHidden ? 'chevron-right' : 'chevron-down'" scale="0.55")
-        template(v-if="!todosHidden")
-          div.ovw-item(
-            v-for="item in column.todos"
-            :key="item.key"
-            :class="['ovw-item--' + item.kind, { 'ovw-item--done': item.done }]"
-            :style="{ '--item-color': item.color }"
-            :title="item.title"
-          )
-            span.ovw-item-time
-              icon.ovw-item-check(v-if="item.done" name="check" scale="0.55")
-              | {{ item.time }}
-              icon.ovw-item-repeat(v-if="item.repeating && !item.done" name="redo" scale="0.5")
-            span.ovw-item-title {{ item.title }}
-            span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
+          icon.ovw-todos-arrow(name="chevron-down" scale="0.55")
+        div.ovw-item(
+          v-for="item in column.todos"
+          :key="item.key"
+          :class="['ovw-item--' + item.kind, { 'ovw-item--done': item.done }]"
+          :style="{ '--item-color': item.color }"
+          :title="item.title"
+        )
+          span.ovw-item-time
+            icon.ovw-item-check(v-if="item.done" name="check" scale="0.55")
+            | {{ item.time }}
+            icon.ovw-item-repeat(v-if="item.repeating && !item.done" name="redo" scale="0.5")
+          span.ovw-item-title {{ item.title }}
+          span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
         p.ovw-empty(v-if="column.items.length === 0 && column.todos.length === 0") {{ column.emptyText }}
         //- A new own entry on this day: a word, a colour, a photo.
         button.ovw-plan(
@@ -92,7 +95,6 @@ div.ovw-wrap
 <script lang="ts">
 import 'vue-awesome/icons/check';
 import 'vue-awesome/icons/chevron-down';
-import 'vue-awesome/icons/chevron-right';
 import 'vue-awesome/icons/plus';
 import 'vue-awesome/icons/redo';
 import moment from 'moment';
@@ -113,9 +115,9 @@ export default {
     worked: { type: Object as PropType<Record<string, number>>, required: true },
     // The photos of the own entries that have arrived: a url for each photo id.
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
-    // The days' todos are folded away (the heading above them is the switch).
-    todosHidden: { type: Boolean, default: false },
     selected: { type: String, required: true },
+    // Days marked for a new entry (first and last), or none.
+    marked: { type: Object as PropType<{ from: string; to: string } | null>, default: null },
     today: { type: String, required: true },
   },
   computed: {
@@ -172,6 +174,11 @@ export default {
           },
         };
       });
+    },
+  },
+  methods: {
+    isMarked(date: string): boolean {
+      return Boolean(this.marked && this.marked.from <= date && date <= this.marked.to);
     },
   },
 };
@@ -267,6 +274,13 @@ export default {
 
 .ovw-day--today {
   border-color: color-mix(in srgb, var(--ov-today) 60%, transparent);
+}
+
+// Marked for a new entry.
+.ovw-day.ovw-day--marked {
+  border-color: var(--ov-life);
+  background: color-mix(in srgb, var(--ov-life) 16%, var(--ov-tint-base));
+  box-shadow: var(--ov-shadow), 0 0 0 2px var(--ov-life);
 }
 
 .ovw-day--selected {

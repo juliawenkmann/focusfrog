@@ -88,6 +88,7 @@ import 'vue-awesome/icons/image';
 import 'vue-awesome/icons/trash-alt';
 import moment from 'moment';
 import type { PropType } from 'vue';
+import { prepareCalendarPhoto } from '~/sync/calendarPhotos';
 import {
   DEFAULT_EVENT_COLOR,
   EVENT_COLORS,
@@ -109,6 +110,8 @@ export default {
     event: { type: Object as PropType<LifeEvent | null>, default: null },
     // A new entry starts on this day.
     date: { type: String, required: true },
+    // Its last day, when several were marked.
+    until: { type: String, default: '' },
     // The entry's photo as it is now ('' for none, or not arrived yet).
     photoUrl: { type: String, default: '' },
     // Photos need the owner's account.
@@ -188,7 +191,13 @@ export default {
             to: event.to,
             notes: event.notes,
           }
-        : { title: '', color: DEFAULT_EVENT_COLOR, from: this.date, to: this.date, notes: '' };
+        : {
+            title: '',
+            color: DEFAULT_EVENT_COLOR,
+            from: this.date,
+            to: this.until || this.date,
+            notes: '',
+          };
       this.clearPreview();
       this.dropped = false;
       this.sure = false;
@@ -214,6 +223,7 @@ export default {
       if (!file) return;
       this.clearPreview();
       this.file = file;
+      void prepareCalendarPhoto(file);
       this.preview = URL.createObjectURL(file);
       this.dropped = false;
     },

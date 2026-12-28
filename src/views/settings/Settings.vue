@@ -36,6 +36,7 @@ import Theme from '~/views/settings/Theme.vue';
 import ColorSettings from '~/views/settings/ColorSettings.vue';
 import ActivePatternSettings from '~/views/settings/ActivePatternSettings.vue';
 import PrivacyFilterSettings from '~/views/settings/PrivacyFilterSettings.vue';
+import CalendarImport from '~/components/calendar/CalendarImport.vue';
 
 interface Group {
   id: string;
@@ -57,6 +58,7 @@ export default {
     DeveloperSettings,
     ActivePatternSettings,
     PrivacyFilterSettings,
+    CalendarImport,
   },
   beforeRouteLeave(to, from, next) {
     const categoryStore = useCategoryStore();
@@ -100,6 +102,12 @@ export default {
         help: 'Theme and visualization colors.',
         components: [{ name: 'Theme' }, { name: 'ColorSettings' }],
       };
+      const calendars: Group = {
+        id: 'calendars',
+        label: 'Calendars',
+        help: 'Which of this Mac’s calendars the Calendar page imports.',
+        components: [{ name: 'CalendarImport' }],
+      };
       const categorization: Group = {
         id: 'categorization',
         label: 'Categorization',
@@ -121,7 +129,7 @@ export default {
         components: [{ name: 'DeveloperSettings' }],
       };
 
-      const groups: Group[] = [general, appearance, categorization, privacy, developer];
+      const groups: Group[] = [general, appearance, calendars, categorization, privacy, developer];
       return groups;
     },
   },

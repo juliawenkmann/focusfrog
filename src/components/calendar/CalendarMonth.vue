@@ -29,7 +29,8 @@ div.ovm
         v-for="(cell, index) in week.cells"
         :key="cell.date"
         type="button"
-        :class="cell.classes"
+        :data-date="cell.date"
+        :class="[cell.classes, { 'ovm-day--marked': isMarked(cell.date) }]"
         :style="{ gridColumn: index + 2 }"
         :aria-label="cell.label"
         :aria-current="cell.isToday ? 'date' : null"
@@ -87,6 +88,8 @@ export default {
     // The photos of the own entries that have arrived: a url for each photo id.
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
+    // Days marked for a new entry (first and last), or none.
+    marked: { type: Object as PropType<{ from: string; to: string } | null>, default: null },
     today: { type: String, required: true },
   },
   data() {
@@ -148,6 +151,9 @@ export default {
       const room = Math.floor((body.clientHeight / weeks - DAY_HEAD_HEIGHT) / CHIP_HEIGHT);
       const chips = Math.max(MIN_CHIPS, room);
       if (chips !== this.maxChips) this.maxChips = chips;
+    },
+    isMarked(date: string): boolean {
+      return Boolean(this.marked && this.marked.from <= date && date <= this.marked.to);
     },
     cell(date: string, inMonth: boolean, band: (LifeBand & { photo: string }) | null) {
       const day = this.days[date] as OverviewDay | undefined;
@@ -346,6 +352,13 @@ export default {
 .ovm-day--selected:hover {
   background: var(--ov-accent-soft);
   box-shadow: inset 0 0 0 2px var(--ov-accent);
+}
+
+// Marked for a new entry.
+.ovm-day--marked,
+.ovm-day--marked:hover {
+  background: color-mix(in srgb, var(--ov-life) 30%, transparent);
+  box-shadow: inset 0 0 0 2px var(--ov-life);
 }
 
 .ovm-day-top {
