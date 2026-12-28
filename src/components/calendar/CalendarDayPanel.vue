@@ -170,7 +170,10 @@ export default {
               color: item.color,
               kind: item.source,
               ink: lifeEventInk(item.color),
-              when: [event ? lifeEventWhen(event) : '', item.spanDays > 1 ? item.time : '']
+              when: [
+                event ? (item.birthday ? 'Every year' : lifeEventWhen(event)) : '',
+                item.spanDays > 1 ? item.time : '',
+              ]
                 .filter(Boolean)
                 .join(' · '),
               notes: event ? event.notes : '',

@@ -10,7 +10,7 @@ b-modal(
   @change="$emit('input', $event)"
 )
   b-form.ove(@submit.prevent="submit")
-    b-form-group(label="What" label-for="ove-title")
+    b-form-group(v-if="!many" label="What" label-for="ove-title")
       b-form-input#ove-title(
         ref="title"
         v-model="draft.title"
@@ -50,15 +50,25 @@ b-modal(
               :aria-label="'Only a colour: ' + color.name"
             )
             icon.ove-color-check(v-if="draft.color === color.value" name="check" scale="0.7")
-    div.ove-dates
-      b-form-group(label="From" label-for="ove-from")
-        b-form-input#ove-from(v-model="draft.from" type="date" @change="keepOrder")
-      b-form-group(label="To" label-for="ove-to")
-        b-form-input#ove-to(v-model="draft.to" type="date" :min="draft.from")
-    p.ove-length(v-if="datesValid") {{ lengthLabel }}
-    p.ove-problem(v-else-if="draft.from && draft.to") The last day has to be on or after the first.
+    //- Birthdays come in numbers: a list of them, one a line.
+    template(v-if="isBirthday")
+      p.ove-note.ove-birthday Comes back every year, with a todo to congratulate.
+        button.ove-link(v-if="!event" type="button" @click="many = !many")
+          | {{ many ? 'Add only one' : 'Add several from a list' }}
+      b-form-group(v-if="many" label="One birthday a line: the day, then the name" label-for="ove-list")
+        b-form-textarea#ove-list(v-model="list" rows="7" max-rows="14" :placeholder="listExample")
+        p.ove-note(v-if="list.trim()") {{ listSummary }}
+        p.ove-problem(v-if="listed.unread.length > 0") Not read as a birthday: {{ listed.unread.join(' · ') }}
 
-    b-form-group(label="Photo (optional)")
+    div.ove-dates(v-if="!many")
+      b-form-group(:label="isBirthday ? 'Day' : 'From'" label-for="ove-from")
+        b-form-input#ove-from(v-model="draft.from" type="date" @change="keepOrder")
+      b-form-group(v-if="!isBirthday" label="To" label-for="ove-to")
+        b-form-input#ove-to(v-model="draft.to" type="date" :min="draft.from")
+    p.ove-length(v-if="!many && datesValid && !isBirthday") {{ lengthLabel }}
+    p.ove-problem(v-else-if="!many && !datesValid && draft.from && draft.to") The last day has to be on or after the first.
+
+    b-form-group(v-if="!many" label="Photo (optional)")
       div.ove-photo(v-if="shownPhoto")
         img.ove-photo-image(:src="shownPhoto" alt="")
         div.ove-photo-actions
@@ -77,7 +87,7 @@ b-modal(
       p.ove-note(v-if="!canPhoto") Photos are kept in your account. Sign in (the profile, top right) to add one.
       p.ove-note(v-else) Kept in your account only: not on the public site, not on GitHub.
 
-    b-form-group(label="Notes (optional)" label-for="ove-notes")
+    b-form-group(v-if="!many" label="Notes (optional)" label-for="ove-notes")
       b-form-textarea#ove-notes(v-model="draft.notes" rows="2" max-rows="5" maxlength="2000")
 
     p.ove-problem(v-if="error") {{ error }}
@@ -91,7 +101,7 @@ b-modal(
       b-button(variant="outline-secondary" type="button" :disabled="saving" @click="$emit('input', false)")
         | Cancel
       b-button(variant="primary" type="submit" :disabled="!canSave")
-        | {{ saving ? 'Saving…' : 'Save' }}
+        | {{ saving ? 'Saving…' : many ? 'Add ' + fresh.length : 'Save' }}
 </template>
 
 <script lang="ts">
@@ -101,6 +111,8 @@ import 'vue-awesome/icons/trash-alt';
 import moment from 'moment';
 import type { PropType } from 'vue';
 import { prepareCalendarPhoto } from '~/sync/calendarPhotos';
+import { ListedBirthday, newBirthdays, readBirthdayList } from '~/util/birthdays';
+import { BIRTHDAY_COLOR } from '~/util/calendarOverview';
 import { base64ToBlob } from '~/util/imageResize';
 import {
   DEFAULT_EVENT_COLOR,
@@ -130,6 +142,8 @@ export default {
     // Photos need the owner's account.
     canPhoto: { type: Boolean, default: false },
     saving: { type: Boolean, default: false },
+    // The own entries there are, to tell which birthdays of a list are new.
+    events: { type: Array as PropType<LifeEvent[]>, default: () => [] },
     error: { type: String, default: '' },
   },
   data() {
@@ -143,6 +157,10 @@ export default {
       photoProblem: '',
       // The entry's photo is to go.
       dropped: false,
+      // Several birthdays at once, from a list.
+      many: false,
+      list: '',
+      listExample: '3 Jan Ada\n06.01. Grace',
       // Asked once more before deleting.
       sure: false,
     };
@@ -164,10 +182,25 @@ export default {
       const plain = this.plainColors.find(each => each.value === this.draft.color);
       return plain ? `Only a colour: ${plain.name}` : '';
     },
+    isBirthday(): boolean {
+      return this.draft.color === BIRTHDAY_COLOR;
+    },
+    listed() {
+      return readBirthdayList(this.list);
+    },
+    fresh(): ListedBirthday[] {
+      return newBirthdays(this.listed.birthdays, this.events);
+    },
+    listSummary(): string {
+      const there = this.listed.birthdays.length - this.fresh.length;
+      return `${this.fresh.length} to add${there > 0 ? `, ${there} there already` : ''}`;
+    },
     datesValid(): boolean {
+      if (this.isBirthday) return isDate(this.draft.from);
       return isDate(this.draft.from) && isDate(this.draft.to) && this.draft.to >= this.draft.from;
     },
     canSave(): boolean {
+      if (this.many) return !this.saving && this.fresh.length > 0;
       return !this.saving && this.draft.title.trim().length > 0 && this.datesValid;
     },
     lengthLabel(): string {
@@ -192,6 +225,10 @@ export default {
     },
   },
   watch: {
+    // Another kind has no list.
+    isBirthday(is: boolean) {
+      if (!is) this.many = false;
+    },
     value(shown: boolean) {
       if (shown) this.reset();
       else this.clearPreview();
@@ -221,6 +258,8 @@ export default {
       this.clearPreview();
       this.dropped = false;
       this.sure = false;
+      this.many = false;
+      this.list = '';
     },
     clearPreview() {
       if (this.preview) URL.revokeObjectURL(this.preview);
@@ -267,12 +306,16 @@ export default {
     },
     submit() {
       if (!this.canSave) return;
+      if (this.many) {
+        this.$emit('save-birthdays', this.fresh);
+        return;
+      }
       this.$emit('save', {
         id: this.event ? this.event.id : '',
         title: this.draft.title.trim(),
         color: this.draft.color,
         from: this.draft.from,
-        to: this.draft.to,
+        to: this.isBirthday ? this.draft.from : this.draft.to,
         notes: this.draft.notes.trim(),
         file: this.file,
         removePhoto: this.dropped,
@@ -285,6 +328,20 @@ export default {
 <style lang="scss" scoped>
 // The dialog is drawn outside the page (bootstrap moves it to the body), so it has none of
 // the page's --ov- colours: it uses bootstrap's, which every FocusFrog style themes.
+.ove-birthday {
+  margin-bottom: 0.8rem;
+}
+
+.ove-link {
+  margin-left: 0.4rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #3b82f6 !important;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .ove-color-name {
   margin-left: 0.5rem;
   font-weight: 600;

@@ -12,6 +12,7 @@ import {
   CalendarInfo,
   timedCalendarOccurrences,
 } from '~/util/calendarEntries';
+import { isBirthdayEvent, isBirthdayOn, isCalendarOf, samePerson } from '~/util/birthdays';
 import { EVENT_COLORS, LifeEvent, lifeEventColor, lifeEventMeaning } from '~/util/lifeEvents';
 import { feiertage } from '~/util/timeOff';
 import { INBOX_PROJECT_COLOR, TodoProject } from '~/util/todoProjects';
@@ -295,6 +296,28 @@ export function calendarImport(
 export const isBirthdayCalendar = (calendar: CalendarInfo) =>
   /birthday|geburtstag/i.test(calendar.title);
 
+// The choice for each calendar, by its id. Once the Mac has the calendars of the owner's own
+// account (the address they sign in with), those are the ones wanted: of the others only the
+// birthdays are taken, unless chosen otherwise.
+export function importsFor(
+  calendars: CalendarInfo[],
+  choices: Record<string, CalendarImport>,
+  email = ''
+): Record<string, CalendarImport> {
+  const hasOwn = calendars.some(calendar => isCalendarOf(calendar, email));
+  return Object.fromEntries(
+    calendars.map(calendar => {
+      const start = calendarImport(calendar, choices);
+      const other =
+        hasOwn &&
+        !choices[calendar.id] &&
+        !isCalendarOf(calendar, email) &&
+        !isBirthdayCalendar(calendar);
+      return [calendar.id, other && start === 'all' ? 'birthdays' : start];
+    })
+  );
+}
+
 // A calendar of public holidays: subscribed to, or named so. Its entries come back every
 // year too, and are no birthdays.
 export const isHolidayCalendar = (calendar: CalendarInfo) =>
@@ -473,9 +496,11 @@ export function overviewDays(
   // The owner's own entries, on each of their days.
   sources.events.forEach(event => {
     if (hidden.has(lifeFilter(event))) return;
-    const spanDays = day(event.to).diff(day(event.from), 'days') + 1;
+    // A birthday comes back every year, on its day.
+    const birthday = isBirthdayEvent(event);
+    const spanDays = birthday ? 1 : day(event.to).diff(day(event.from), 'days') + 1;
     dates.forEach(date => {
-      if (date < event.from || date > event.to) return;
+      if (birthday ? !isBirthdayOn(event, date) : date < event.from || date > event.to) return;
       days[date].items.push({
         key: `life:${event.id}@${date}`,
         kind: 'life',
@@ -491,7 +516,7 @@ export function overviewDays(
         source: lifeEventMeaning(event),
         location: '',
         repeating: false,
-        birthday: false,
+        birthday,
         ref: event.id,
         filter: lifeFilter(event),
         spanDays,
@@ -528,6 +553,9 @@ export function overviewDays(
   const calendarItem = (entry: CalendarEntry, date: string, start: number, end: number) => {
     const calendar = calendars.get(entry.calendarId);
     const birthday = isBirthday(entry);
+    // One person's birthday once, also when an own entry or two calendars have it.
+    const twice = (item: OverviewItem) => item.birthday && samePerson(item.title, entry.title);
+    if (birthday && days[date].items.some(twice)) return;
     const allDay = start < 0;
     days[date].items.push({
       ref: entry.id,
@@ -629,7 +657,8 @@ const isAllDayEntry = (item: OverviewItem) =>
 export function dayEvent(of: OverviewDay | undefined): OverviewItem | null {
   const events = (of ? of.items : []).filter(isAllDayEntry);
   if (events.length === 0) return null;
-  const weight = (item: OverviewItem) => (item.kind === 'life' ? 100000 : 0) + item.spanDays;
+  const weight = (item: OverviewItem) =>
+    (item.kind === 'life' && !item.birthday ? 100000 : 0) + item.spanDays;
   return events.reduce((best, item) => (weight(item) > weight(best) ? item : best));
 }
 
@@ -665,7 +694,10 @@ export interface LifeBand {
 export function lifeBands(dates: string[], days: Record<string, OverviewDay>): LifeBand[] {
   const bands: LifeBand[] = [];
   dates.forEach((date, index) => {
-    const own = (days[date] ? days[date].items : []).filter(item => item.kind === 'life');
+    // A birthday is a line on its day; it is a band only for its photo.
+    const own = (days[date] ? days[date].items : []).filter(
+      item => item.kind === 'life' && (!item.birthday || item.photoId)
+    );
     if (own.length === 0) return;
     const longest = own.reduce((best, item) => (item.spanDays > best.spanDays ? item : best));
     const last = bands[bands.length - 1];
@@ -722,7 +754,7 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
           from: date,
           to: date,
           title: item.title,
-          kind: item.kind === 'life' ? 'life' : 'event',
+          kind: item.kind === 'life' && !item.birthday ? 'life' : 'event',
           color: item.color,
           photoId: item.photoId,
         });
@@ -740,7 +772,7 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
       });
     }
     // A day off that is part of an own entry is named by that entry.
-    const named = each.items.some(item => item.kind === 'life');
+    const named = each.items.some(item => item.kind === 'life' && !item.birthday);
     if (each.holiday && !named) {
       if (holiday) holiday.to = date;
       else {
@@ -828,8 +860,8 @@ export function overviewStats(days: OverviewDay[]): OverviewStats {
   const own = new Set<string>();
   days.forEach(each => {
     each.items.forEach(item => {
-      if (item.kind === 'life') own.add(item.ref);
-      else if (item.birthday) stats.birthdays += 1;
+      if (item.birthday) stats.birthdays += 1;
+      else if (item.kind === 'life') own.add(item.ref);
       else if (item.kind === 'calendar') stats.events += 1;
       else if (item.done) stats.done += 1;
       else todos.add(item.key);

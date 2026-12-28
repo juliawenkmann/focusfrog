@@ -4,6 +4,10 @@ div.cim
   strong.cim-title Calendars to import
   p.cim-text
     | {{ calendars.length > 0 ? 'What the Calendar page takes from each. It then has a switch there to show or hide it.' : emptyText }}
+  //- The account the owner signs in with is the one wanted: say how it gets here.
+  p.cim-missing(v-if="missing")
+    strong {{ missing }}
+    |  is not on this Mac yet. Open System Settings → Internet Accounts → Add Account → Google, sign in, and leave Calendars switched on. It then appears here by itself.
   ul.cim-list(v-if="calendars.length > 0")
     li.cim-row(v-for="calendar in calendars" :key="calendar.id")
       span.cim-dot(:style="{ background: calendar.color }" aria-hidden="true")
@@ -21,13 +25,15 @@ div.cim
 </template>
 
 <script lang="ts">
+import { useCloudStore } from '~/stores/cloud';
 import { calendarImports, setCalendarImport } from '~/sync/calendarImport';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
+import { isCalendarOf } from '~/util/birthdays';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
   calendarColor,
-  calendarImport,
-  CalendarImport,
+  CalendarImport as CalendarImportChoice,
+  importsFor,
   isBirthdayCalendar,
   isHolidayCalendar,
   isPublicHolidays,
@@ -42,12 +48,24 @@ export default {
     };
   },
   computed: {
+    email(): string {
+      return useCloudStore().email;
+    },
+    imports(): Record<string, CalendarImportChoice> {
+      return importsFor(this.feed ? this.feed.calendars : [], calendarImports.choices, this.email);
+    },
+    // The owner's own address when the Mac has calendars, but none of that account.
+    missing(): string {
+      const feed = this.feed as CalendarFeed | null;
+      if (!feed || feed.status !== 'granted') return '';
+      return feed.calendars.some(calendar => isCalendarOf(calendar, this.email)) ? '' : this.email;
+    },
     calendars() {
       const feed = this.feed as CalendarFeed | null;
       return (feed ? feed.calendars : []).map(calendar => ({
         ...calendar,
         color: calendarColor(calendar),
-        choice: calendarImport(calendar, calendarImports.choices),
+        choice: this.imports[calendar.id],
         // Its days off are on the page in any case (the Days off switch).
         publicHolidays: isPublicHolidays(calendar),
         // The others are nothing but birthdays, or have none.
@@ -72,7 +90,7 @@ export default {
   },
   methods: {
     choose(id: string, choice: string) {
-      setCalendarImport(id, choice as CalendarImport);
+      setCalendarImport(id, choice as CalendarImportChoice);
     },
   },
 };
@@ -93,6 +111,16 @@ export default {
   font-size: 0.8rem;
   line-height: 1.35;
   opacity: 0.75;
+}
+
+.cim-missing {
+  margin: 0.2rem 0;
+  padding: 0.45rem 0.6rem;
+  border-left: 3px solid #f59e0b;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  font-size: 0.8rem;
+  line-height: 1.4;
 }
 
 .cim-list {

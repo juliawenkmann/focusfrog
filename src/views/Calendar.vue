@@ -162,7 +162,9 @@ div.ov-page(:class="'ov-page--' + mode")
     :can-photo="canPhoto"
     :saving="saving"
     :error="editorError"
+    :events="events"
     @save="saveEvent"
+    @save-birthdays="saveBirthdays"
     @remove="removeEvent"
   )
 </template>
@@ -181,6 +183,7 @@ import CalendarYear from '~/components/calendar/CalendarYear.vue';
 import { useCloudStore } from '~/stores/cloud';
 import { useSettingsStore } from '~/stores/settings';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
+import { checkBirthdayTodosSoon } from '~/sync/birthdayTodos';
 import { calendarImports } from '~/sync/calendarImport';
 import {
   addCalendarPhoto,
@@ -189,13 +192,17 @@ import {
   loadCalendarPhotos,
   removeCalendarPhoto,
 } from '~/sync/calendarPhotos';
+import { isBirthdayEvent, isBirthdayOn, ListedBirthday, newBirthdays } from '~/util/birthdays';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
+  BIRTHDAY_COLOR,
   calendarFilter,
+  CalendarImport,
   calendarTodos,
   carryBirthdaysHidden,
   durationLabel,
   FILTER_TODOS,
+  importsFor,
   isOverviewMode,
   knownHidden,
   monthWeeks,
@@ -449,7 +456,7 @@ export default {
         projects: this.projects,
         entries: this.feed ? this.feed.events : [],
         calendars: this.feed ? this.feed.calendars : [],
-        imports: calendarImports.choices,
+        imports: this.imports,
         hidden: this.hidden,
         holidays: new Set(
           (this.holidayList as HolidayDay[]).filter(each => each.counted).map(each => each.date)
@@ -478,12 +485,15 @@ export default {
     photoIds(): string[] {
       return (this.events as LifeEvent[]).map(event => event.photoId).filter(Boolean);
     },
-    filters(): OverviewFilter[] {
-      return overviewFilters(
+    imports(): Record<string, CalendarImport> {
+      return importsFor(
         this.feed ? this.feed.calendars : [],
         calendarImports.choices,
-        this.events
+        useCloudStore().email
       );
+    },
+    filters(): OverviewFilter[] {
+      return overviewFilters(this.feed ? this.feed.calendars : [], this.imports, this.events);
     },
     // The switches: which are off, and which one is shown alone.
     filterChips() {
@@ -714,6 +724,7 @@ export default {
       writePreference(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(this.events));
       const kept = await saveStoredValue(LIFE_EVENTS_KEY, this.events);
       writePreference(LIFE_EVENTS_UNSENT_KEY, kept ? '' : '1');
+      checkBirthdayTodosSoon();
       this.deviceOnly = !kept && this.events.length > 0;
       return kept;
     },
@@ -771,10 +782,45 @@ export default {
         } else if (before && !photoId) void removeCalendarPhoto(before);
         this.editorOpen = false;
         // The calendar goes to the entry, unless the picked day is one of its days.
-        if (this.selected < event.from || this.selected > event.to) this.selected = event.from;
+        const onIt = isBirthdayEvent(event)
+          ? isBirthdayOn(event, this.selected)
+          : this.selected >= event.from && this.selected <= event.to;
+        if (!onIt) this.selected = event.from;
       } catch (error) {
         this.editorError =
           error instanceof Error ? error.message : 'FocusFrog could not save this entry.';
+      } finally {
+        this.saving = false;
+      }
+    },
+    // Many birthdays at once, from a list. Those that are there already stay as they are.
+    async saveBirthdays(listed: ListedBirthday[]) {
+      if (this.saving) return;
+      this.saving = true;
+      try {
+        const now = new Date().toISOString();
+        const year = this.selected.slice(0, 4);
+        const added = newBirthdays(listed, this.events).map(each => {
+          // 29 February needs a year that has it.
+          const date = moment(`${year}-${each.day}`, DATE_FORMAT, true).isValid()
+            ? `${year}-${each.day}`
+            : `2028-${each.day}`;
+          return {
+            id: newLifeEventId(),
+            title: each.name,
+            kind: 'event',
+            color: BIRTHDAY_COLOR,
+            from: date,
+            to: date,
+            photoId: '',
+            notes: '',
+            createdAt: now,
+            updatedAt: now,
+          };
+        });
+        this.events = normalizeLifeEvents([...this.events, ...added]);
+        await this.saveEvents();
+        this.editorOpen = false;
       } finally {
         this.saving = false;
       }

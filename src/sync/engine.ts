@@ -159,6 +159,14 @@ export class KeySync {
     this.track(this.backend.write(this.spec, writes));
   }
 
+  // Adds items the cloud has never seen, not even deleted, and touches no other. Before the
+  // server answered this device could miss some: then nothing is added.
+  addNew(items: unknown[]): boolean {
+    if (!this.serverSeen) return false;
+    if (items.length) this.importLocal(items);
+    return true;
+  }
+
   private receive(docs: RemoteDocs, info: SnapshotInfo): void {
     this.remote = docs;
     // A document saved again with the content the page already has (by this or another
