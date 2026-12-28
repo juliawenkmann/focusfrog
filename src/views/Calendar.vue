@@ -21,7 +21,11 @@ div.ov-page(:class="'ov-page--' + mode")
           @click="shift(-1)"
         )
           icon(name="chevron-left")
-        b-button(:variant="holdsToday ? 'primary' : 'outline-secondary'" @click="goToday") Today
+        b-button.ov-now(
+          :variant="holdsToday ? 'primary' : 'outline-secondary'"
+          :title="'Go to ' + nowHint + ' (T)'"
+          @click="goToday"
+        ) {{ nowLabel }}
         b-button(
           variant="outline-secondary"
           :title="'Next ' + mode"
@@ -80,7 +84,7 @@ div.ov-page(:class="'ov-page--' + mode")
       calendar-year(
         v-if="mode === 'year'"
         :months="months"
-        :days="days"
+        :days="gridDays"
         :worked="worked"
         :shade="shade"
         :photos="photos"
@@ -93,7 +97,7 @@ div.ov-page(:class="'ov-page--' + mode")
       calendar-month(
         v-else-if="mode === 'month'"
         :weeks="weeks"
-        :days="days"
+        :days="gridDays"
         :photos="photos"
         :selected="selected"
         :today="todayKey"
@@ -103,13 +107,15 @@ div.ov-page(:class="'ov-page--' + mode")
       calendar-week(
         v-else
         :dates="dates"
-        :days="days"
+        :days="shownAlone ? gridDays : days"
         :worked="worked"
         :photos="photos"
+        :todos-hidden="todosHidden"
         :selected="selected"
         :today="todayKey"
         @select="select"
         @edit="openEditor"
+        @todos-hidden="setTodosHidden"
       )
     //- The week shows everything on its days itself, and takes the whole width.
     aside.ov-side(v-if="mode !== 'week'" ref="side")
@@ -120,8 +126,10 @@ div.ov-page(:class="'ov-page--' + mode")
         :loaded="loaded"
         :events="events"
         :photos="photos"
+        :todos-hidden="todosHidden"
         @edit="openEditor"
         @add="openEditor()"
+        @todos-hidden="setTodosHidden"
       )
 
   p.ov-hint(ref="hint")
@@ -168,6 +176,7 @@ import {
   calendarFilter,
   calendarTodos,
   durationLabel,
+  FILTER_TODOS,
   isOverviewMode,
   knownHidden,
   monthWeeks,
@@ -189,6 +198,7 @@ import {
   toggleFilter,
   weekLabel,
   weekNumbersLabel,
+  withoutTodos,
   workedMinutes,
   yearMonths,
 } from '~/util/calendarOverview';
@@ -230,6 +240,8 @@ const MODE_STORAGE_KEY = 'focusfrog.calendar.view';
 const SHADE_STORAGE_KEY = 'focusfrog.calendar.shade';
 // What this page's filters hide (the keys of overviewFilters).
 const HIDDEN_STORAGE_KEY = 'focusfrog.calendar.hidden';
+// Whether a day's todos are hidden ('1') or shown ('0'): the switch is with the day's list.
+const TODOS_HIDDEN_STORAGE_KEY = 'focusfrog.calendar.todosHidden';
 // Kept by Time Blocking and only read here: its copy of the blocks, and the calendars its
 // sidebar hides (this page starts with the same ones hidden).
 const TIME_BLOCK_STORAGE_KEY = 'focusfrog.timeBlocks.v1';
@@ -306,10 +318,19 @@ function initialShade(): Shade {
   return SHADES.includes(saved) ? saved : 'events';
 }
 
-// The saved filters; the first time, the calendars Time Blocking hides.
+// The saved filters; the first time, the calendars Time Blocking hides. Todos used to have
+// a switch among them: theirs is now with the day's list (initialTodosHidden).
 function initialHidden(): string[] {
-  if (readPreference(HIDDEN_STORAGE_KEY) !== null) return savedIds(HIDDEN_STORAGE_KEY);
+  if (readPreference(HIDDEN_STORAGE_KEY) !== null) {
+    return savedIds(HIDDEN_STORAGE_KEY).filter(key => key !== FILTER_TODOS);
+  }
   return savedIds(HIDDEN_CALENDARS_STORAGE_KEY).map(calendarFilter);
+}
+
+// The saved choice; before there was one, whether the old switch above the calendar hid them.
+function initialTodosHidden(): boolean {
+  const saved = readPreference(TODOS_HIDDEN_STORAGE_KEY);
+  return saved === null ? savedIds(HIDDEN_STORAGE_KEY).includes(FILTER_TODOS) : saved === '1';
 }
 
 export default {
@@ -350,8 +371,9 @@ export default {
       feedRange: null as { from: string; to: string } | null,
       feedRequest: 0,
       feedTimer: 0,
-      // What the filters hide.
+      // What the filters hide, and whether the days' todos are hidden.
       hidden: initialHidden(),
+      todosHidden: initialTodosHidden(),
       // The height that brings the calendar down to the window's edge (0: not stretched).
       fitHeight: 0,
       modeOptions: [
@@ -397,6 +419,15 @@ export default {
         startOfDay: this.startOfDay,
       });
     },
+    // One switch is shown alone ("only birthdays").
+    shownAlone(): boolean {
+      return (this.filterChips as { alone: boolean }[]).some(chip => chip.alone);
+    },
+    // The calendar itself: without the todos when their list is hidden, or when one switch
+    // is shown alone. The picked day's own list keeps them, under its own switch.
+    gridDays(): Record<string, OverviewDay> {
+      return this.todosHidden || this.shownAlone ? withoutTodos(this.days) : this.days;
+    },
     // The photos of the own entries that have arrived: a url for each photo id.
     photos(): Record<string, string> {
       return calendarPhotos.urls;
@@ -438,7 +469,7 @@ export default {
     ownDays(): OverviewDay[] {
       return (this.dates as string[])
         .filter(date => rangeHolds(this.mode, this.selected, date))
-        .map(date => this.days[date]);
+        .map(date => this.gridDays[date]);
     },
     stats(): OverviewStats {
       return overviewStats(this.ownDays);
@@ -483,8 +514,20 @@ export default {
     holdsToday(): boolean {
       return rangeHolds(this.mode, this.selected, this.todayKey);
     },
+    // The button that brings the view back to now is named after what the view shows: the
+    // year in a year, the month in a month.
+    nowLabel(): string {
+      const now = moment(this.todayKey, DATE_FORMAT);
+      if (this.mode === 'year') return now.format('YYYY');
+      return this.mode === 'month' ? now.format('MMMM') : 'This week';
+    },
+    nowHint(): string {
+      const now = moment(this.todayKey, DATE_FORMAT);
+      if (this.mode === 'year') return `this year, ${now.format('YYYY')}`;
+      return this.mode === 'month' ? `this month, ${now.format('MMMM YYYY')}` : 'this week';
+    },
     hint(): string {
-      const keys = '← → to browse, T for today, Y M W to switch, N for a new entry';
+      const keys = `← → to browse, T for this ${this.mode}, Y M W to switch, N for a new entry`;
       if (this.mode === 'week') return `Everything on each day, in order · ${keys}`;
       const zoom =
         this.mode === 'year' ? 'a month’s name to open it' : 'a week number to open that week';
@@ -519,6 +562,8 @@ export default {
     },
   },
   mounted() {
+    // What the old switch above the calendar said is kept, once, as the new switch's choice.
+    if (readPreference(TODOS_HIDDEN_STORAGE_KEY) === null) this.setTodosHidden(this.todosHidden);
     void this.loadSources();
     for (const key of [
       'timeBlocks',
@@ -713,6 +758,10 @@ export default {
     },
     showAll() {
       this.setHidden([]);
+    },
+    setTodosHidden(hidden: boolean) {
+      this.todosHidden = hidden;
+      writePreference(TODOS_HIDDEN_STORAGE_KEY, hidden ? '1' : '0');
     },
     // The height that takes the calendar down to the window's edge: the window, less what is
     // above the calendar and what the page keeps under it (the hint, paddings, margins).

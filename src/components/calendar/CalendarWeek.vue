@@ -47,6 +47,30 @@ div.ovw-wrap
           div.ovw-item(
             v-else
             :key="item.key"
+            :class="'ovw-item--' + item.kind"
+            :style="{ '--item-color': item.color }"
+            :title="item.title"
+          )
+            span.ovw-item-time
+              | {{ item.time }}
+              icon.ovw-item-repeat(v-if="item.repeating" name="redo" scale="0.5")
+            span.ovw-item-title {{ item.title }}
+            span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
+        //- The day's todos last, under a heading that folds them away (on every day at once).
+        button.ovw-todos(
+          v-if="column.todos.length > 0"
+          type="button"
+          :aria-expanded="todosHidden ? 'false' : 'true'"
+          :title="todosHidden ? 'Show the todos' : 'Hide the todos'"
+          @click="$emit('todos-hidden', !todosHidden)"
+        )
+          span.ovw-todos-title {{ column.todosTitle }}
+          span.ovw-todos-count {{ column.todos.length }}
+          icon.ovw-todos-arrow(:name="todosHidden ? 'chevron-right' : 'chevron-down'" scale="0.55")
+        template(v-if="!todosHidden")
+          div.ovw-item(
+            v-for="item in column.todos"
+            :key="item.key"
             :class="['ovw-item--' + item.kind, { 'ovw-item--done': item.done }]"
             :style="{ '--item-color': item.color }"
             :title="item.title"
@@ -57,7 +81,7 @@ div.ovw-wrap
               icon.ovw-item-repeat(v-if="item.repeating && !item.done" name="redo" scale="0.5")
             span.ovw-item-title {{ item.title }}
             span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
-        p.ovw-empty(v-if="column.items.length === 0") {{ column.emptyText }}
+        p.ovw-empty(v-if="column.items.length === 0 && column.todos.length === 0") {{ column.emptyText }}
         router-link.ovw-plan(
           :to="{ path: '/time-blocking', query: { date: column.date } }"
           :aria-label="column.planLabel + ': ' + column.long + ' in Time Blocking'"
@@ -68,11 +92,12 @@ div.ovw-wrap
 
 <script lang="ts">
 import 'vue-awesome/icons/check';
+import 'vue-awesome/icons/chevron-down';
 import 'vue-awesome/icons/chevron-right';
 import 'vue-awesome/icons/redo';
 import moment from 'moment';
 import type { PropType } from 'vue';
-import { durationLabel, lifeBands, OverviewDay } from '~/util/calendarOverview';
+import { durationLabel, lifeBands, OverviewDay, todosLabel } from '~/util/calendarOverview';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 // Over a photo, so that the entry's name stays readable.
@@ -87,6 +112,8 @@ export default {
     worked: { type: Object as PropType<Record<string, number>>, required: true },
     // The photos of the own entries that have arrived: a url for each photo id.
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
+    // The days' todos are folded away (the heading above them is the switch).
+    todosHidden: { type: Boolean, default: false },
     selected: { type: String, required: true },
     today: { type: String, required: true },
   },
@@ -128,10 +155,14 @@ export default {
           offLabel,
           planned: day && day.plannedMinutes > 0 ? durationLabel(day.plannedMinutes) : '',
           worked: worked > 0 ? durationLabel(worked) : '',
-          items: (day ? day.items : []).map(item => ({
-            ...item,
-            banded: Boolean(band && item.kind === 'life' && item.ref === band.ref),
-          })),
+          items: (day ? day.items : [])
+            .filter(item => item.kind !== 'todo')
+            .map(item => ({
+              ...item,
+              banded: Boolean(band && item.kind === 'life' && item.ref === band.ref),
+            })),
+          todos: (day ? day.items : []).filter(item => item.kind === 'todo'),
+          todosTitle: todosLabel(day ? day.items : []),
           emptyText: offLabel || weekend ? 'Free' : date < this.today ? '' : 'Open',
           planLabel: date < this.today ? 'Open day' : 'Plan day',
           classes: {
@@ -434,6 +465,51 @@ export default {
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+// The heading of a day's todos: a click folds them away, or brings them back.
+.ovw-todos {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.2rem 0.3rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.ovw-todos:hover,
+.ovw-todos:focus-visible {
+  background: var(--ov-well);
+}
+
+.ovw-todos-title {
+  overflow: hidden;
+  color: var(--ov-muted) !important;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ovw-todos-count {
+  color: var(--ov-soft) !important;
+  font-size: 0.68rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.ovw-todos-arrow {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--ov-muted) !important;
 }
 
 .ovw-empty {

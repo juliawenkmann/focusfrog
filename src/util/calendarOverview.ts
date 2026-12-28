@@ -259,6 +259,7 @@ export interface OverviewSources {
 
 export const FILTER_LIFE = 'life';
 export const FILTER_BLOCKS = 'blocks';
+// Todos have no switch above the calendar: theirs is with the day's own list (withoutTodos).
 export const FILTER_TODOS = 'todos';
 // Feiertage and holidays.
 export const FILTER_DAYS_OFF = 'daysOff';
@@ -272,7 +273,7 @@ export interface OverviewFilter {
   hint: string;
 }
 
-// The switches above the calendar: own entries, time blocks, todos, days off, and one for
+// The switches above the calendar: own entries, time blocks, days off, and one for
 // each of the Mac's calendars (so birthdays can be hidden, or shown alone). Two calendars with the
 // same name are told apart by where they come from.
 export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
@@ -286,7 +287,6 @@ export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
       hint: 'What you added here yourself',
     },
     { key: FILTER_BLOCKS, label: 'Time blocks', color: '#2563eb', hint: 'From Time Blocking' },
-    { key: FILTER_TODOS, label: 'Todos', color: '#7c3aed', hint: 'Done, and due on a day' },
     { key: FILTER_DAYS_OFF, label: 'Days off', color: '#d97706', hint: 'Feiertage and holidays' },
     ...calendars.map(calendar => ({
       key: calendarFilter(calendar.id),
@@ -456,7 +456,7 @@ export function overviewDays(
   // Todos. Up to today: on the day they were finished. From today on: on the day they are
   // due, if they are still open and do not repeat (a repeating one is routine, not a plan).
   const offset = timeToMinutes(sources.startOfDay) || 0;
-  (hidden.has(FILTER_TODOS) ? [] : sources.todos).forEach(todo => {
+  sources.todos.forEach(todo => {
     const project = projects.get(todo.projectId);
     const item = {
       kind: 'todo' as const,
@@ -503,6 +503,22 @@ export function overviewDays(
 
   dates.forEach(date => days[date].items.sort(byTime));
   return days;
+}
+
+// The same days without their todos, for when the day's todo list is hidden.
+export function withoutTodos(days: Record<string, OverviewDay>): Record<string, OverviewDay> {
+  const result: Record<string, OverviewDay> = {};
+  Object.keys(days).forEach(date => {
+    result[date] = { ...days[date], items: days[date].items.filter(item => item.kind !== 'todo') };
+  });
+  return result;
+}
+
+// What a day's todos are called together: done on a day gone by, due on a day to come.
+export function todosLabel(items: OverviewItem[]): string {
+  const todos = items.filter(item => item.kind === 'todo');
+  if (todos.length > 0 && todos.every(item => item.done)) return 'Todos done';
+  return todos.some(item => item.done) ? 'Todos' : 'Todos due';
 }
 
 /* Planning the year: what a day stands for, and the dates of a month worth knowing */

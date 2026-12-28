@@ -52,7 +52,34 @@ section.ovd(aria-live="polite" :aria-label="longDate")
         span.ovd-item-meta
           icon.ovd-item-repeat(v-if="item.repeating" name="redo" scale="0.55")
           | {{ meta(item) }}
-  p.ovd-empty(v-else-if="ownEntries.length === 0") {{ emptyText }}
+  p.ovd-empty(v-else-if="ownEntries.length === 0 && todoItems.length === 0") {{ emptyText }}
+
+  //- The day's todos, apart from the rest, with their own switch: shown or hidden.
+  div.ovd-todos(v-if="todoItems.length > 0")
+    button.ovd-todos-head(
+      type="button"
+      :aria-expanded="todosHidden ? 'false' : 'true'"
+      :title="todosHidden ? 'Show the todos' : 'Hide the todos'"
+      @click="$emit('todos-hidden', !todosHidden)"
+    )
+      icon.ovd-todos-icon(name="tasks" scale="0.72")
+      span.ovd-todos-title {{ todosTitle }}
+      span.ovd-todos-count {{ todoItems.length }}
+      span.ovd-todos-switch {{ todosHidden ? 'Show' : 'Hide' }}
+    ul.ovd-list(v-if="!todosHidden")
+      li.ovd-item(
+        v-for="item in todoItems"
+        :key="item.key"
+        :class="['ovd-item--' + item.kind, { 'ovd-item--done': item.done }]"
+        :style="{ '--item-color': item.color }"
+      )
+        span.ovd-item-icon(:title="kindLabel(item)")
+          icon(:name="kindIcon(item)" scale="0.72")
+        span.ovd-item-body
+          span.ovd-item-title {{ item.title }}
+          span.ovd-item-meta
+            icon.ovd-item-repeat(v-if="item.repeating" name="redo" scale="0.55")
+            | {{ meta(item) }}
 
   button.ovd-add(type="button" @click="$emit('add')")
     icon(name="plus" scale="0.75")
@@ -84,6 +111,7 @@ import {
   OverviewDay,
   OverviewItem,
   OverviewItemKind,
+  todosLabel,
 } from '~/util/calendarOverview';
 import { LifeEvent, lifeEventWhen } from '~/util/lifeEvents';
 
@@ -111,6 +139,8 @@ export default {
     // The owner's own entries (for their notes and dates), and their photos' urls by id.
     events: { type: Array as PropType<LifeEvent[]>, default: () => [] },
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
+    // The day's todos are folded away (the switch here says so to the page).
+    todosHidden: { type: Boolean, default: false },
   },
   computed: {
     value(): moment.Moment {
@@ -165,7 +195,13 @@ export default {
       );
     },
     otherItems(): OverviewItem[] {
-      return this.day.items.filter(item => item.kind !== 'life');
+      return this.day.items.filter(item => item.kind !== 'life' && item.kind !== 'todo');
+    },
+    todoItems(): OverviewItem[] {
+      return this.day.items.filter(item => item.kind === 'todo');
+    },
+    todosTitle(): string {
+      return todosLabel(this.day.items);
     },
     emptyText(): string {
       if (!this.loaded) return 'Loading…';
@@ -508,6 +544,62 @@ export default {
 
 .ovd-item-repeat {
   margin-right: 0.25rem;
+}
+
+// The todos' own section: its heading is the switch that folds them away.
+.ovd-todos {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.ovd-todos-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.3rem 0.45rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ov-muted) !important;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.ovd-todos-head:hover,
+.ovd-todos-head:focus-visible {
+  background: var(--ov-well);
+}
+
+.ovd-todos-icon {
+  flex: 0 0 auto;
+  color: var(--ov-todo) !important;
+}
+
+.ovd-todos-title {
+  color: var(--ov-soft) !important;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.ovd-todos-count {
+  padding: 0 0.42rem;
+  border-radius: 999px;
+  background: var(--ov-well);
+  color: var(--ov-soft) !important;
+  font-size: 0.7rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.ovd-todos-switch {
+  margin-left: auto;
+  color: var(--ov-accent-ink) !important;
+  font-size: 0.72rem;
+  font-weight: 800;
 }
 
 .ovd-empty {
