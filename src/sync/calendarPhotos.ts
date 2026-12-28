@@ -43,7 +43,14 @@ const shrunk = new WeakMap<File, Promise<ResizedImage>>();
 export function prepareCalendarPhoto(file: File): Promise<ResizedImage> {
   let image = shrunk.get(file);
   if (!image) {
-    image = resizeImageForCloud(file, MAX_SIDE);
+    image = resizeImageForCloud(file, MAX_SIDE).catch(error => {
+      const tooLarge = error instanceof Error && error.message.includes('too large');
+      throw new Error(
+        tooLarge
+          ? 'This photo is too large. Please choose a smaller one.'
+          : `FocusFrog cannot read “${file.name}”. Try a JPEG, PNG, WebP or HEIC photo.`
+      );
+    });
     // Whoever saves the entry says what went wrong.
     image.catch(() => undefined);
     shrunk.set(file, image);
@@ -55,17 +62,7 @@ export function prepareCalendarPhoto(file: File): Promise<ResizedImage> {
 // when the cloud has it (or refused it); nobody has to wait for that.
 export async function addCalendarPhoto(file: File): Promise<{ id: string; stored: Promise<void> }> {
   if (!cloudUserId()) throw new Error('Sign in (the profile, top right) to add a photo.');
-  let resized: ResizedImage;
-  try {
-    resized = await prepareCalendarPhoto(file);
-  } catch (error) {
-    const tooLarge = error instanceof Error && error.message.includes('too large');
-    throw new Error(
-      tooLarge
-        ? 'This photo is too large. Please choose a smaller one.'
-        : `FocusFrog cannot read “${file.name}”. Try a JPEG, PNG or WebP photo.`
-    );
-  }
+  const resized = await prepareCalendarPhoto(file);
   const id = newCalendarPhotoId();
   const queued = await queueCloudImage(id, resized);
   if (!queued) throw new Error('FocusFrog could not save this photo. Are you signed in?');

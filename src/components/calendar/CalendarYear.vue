@@ -5,12 +5,7 @@ div.ovy(:style="{ '--date-lines': dateLines }")
   div.ovy-bar
     div.ovy-legend(aria-hidden="true")
       template(v-if="shade === 'events'")
-        span.ovy-key.ovy-key--first
-          span.ovy-key-own
-          span.ovy-legend-text Your own entries
-        span.ovy-key
-          span.ovy-key-event
-          span.ovy-legend-text Birthday or all-day entry, in its colour
+        span.ovy-legend-text Each day has the colour of its switch above
       template(v-else)
         span.ovy-legend-text Less
         span.ovy-swatch(v-for="level in 5" :key="level" :class="'ovy-heat-' + shade + '-' + (level - 1)")
@@ -44,6 +39,13 @@ div.ovy(:style="{ '--date-lines': dateLines }")
         span.ovy-month-sum(v-if="month.sum") {{ month.sum }}
       div.ovy-days
         span.ovy-weekday(v-for="(letter, index) in weekdays" :key="'wd-' + index") {{ letter }}
+        //- An own entry's photo lies under its days, once across all it has in a week.
+        span.ovy-photo(
+          v-for="photo in month.photos"
+          :key="photo.key"
+          :style="photo.style"
+          aria-hidden="true"
+        )
         template(v-for="cell in month.cells")
           button.ovy-day(
             v-if="cell.inMonth"
@@ -61,7 +63,7 @@ div.ovy(:style="{ '--date-lines': dateLines }")
           )
             span.ovy-day-number {{ cell.number }}
             span.ovy-day-dot(v-if="cell.todos > 0" aria-hidden="true")
-          span.ovy-gap(v-else :key="month.date + cell.date" aria-hidden="true")
+          span.ovy-gap(v-else :key="month.date + cell.date" :style="cell.style" aria-hidden="true")
       //- The dates of the month worth knowing: trips, birthdays, Feiertage, holidays.
       ul.ovy-dates(v-if="shade === 'events'" :class="{ 'ovy-dates--none': month.dates.length === 0 }")
         li(v-for="date in month.dates" :key="date.key")
@@ -102,6 +104,8 @@ const keyDateLength = (date: KeyDate) =>
 const MAX_DATES = 4;
 // Over a month's photo, so that its name stays readable.
 const PHOTO_SHADE = 'linear-gradient(rgba(15, 23, 42, 0.5), rgba(15, 23, 42, 0.12))';
+// The same for the small days, whose numbers are all over it.
+const DAY_SHADE = 'linear-gradient(rgba(15, 23, 42, 0.3), rgba(15, 23, 42, 0.3))';
 
 export default {
   name: 'CalendarYear',
@@ -147,7 +151,14 @@ export default {
         const value = moment(first, DATE_FORMAT);
         const cells = monthWeeks(first)
           .flatMap(week => week.days)
-          .map(cell => (cell.inMonth ? this.cell(cell.date) : { date: cell.date, inMonth: false }));
+          .map((cell, index) => {
+            // Each day names its place (the letters are the first row), so that a photo can
+            // lie under it without moving it on.
+            const place = { gridRow: Math.floor(index / 7) + 2, gridColumn: (index % 7) + 1 };
+            if (!cell.inMonth) return { date: cell.date, inMonth: false, style: place };
+            const own = this.cell(cell.date);
+            return { ...own, style: { ...own.style, ...place } };
+          });
         // An entry over several days reads as one band: its days join up within a week.
         cells.forEach((cell, index) => {
           if (!cell.inMonth || !cell.event) return;
@@ -157,6 +168,18 @@ export default {
             'ovy-day--join-left': same(cells[index - 1], index % 7 !== 0),
             'ovy-day--join-right': same(cells[index + 1], index % 7 !== 6),
           });
+        });
+        const photos = [] as { key: string; url: string; row: number; from: number; to: number }[];
+        cells.forEach((cell, index) => {
+          if (!cell.inMonth || !cell.photo) return;
+          const row = Math.floor(index / 7) + 2;
+          const column = (index % 7) + 1;
+          const last = photos[photos.length - 1];
+          if (last && last.url === cell.photo && last.row === row && last.to === column) {
+            last.to = column + 1;
+          } else {
+            photos.push({ key: cell.date, url: cell.photo, row, from: column, to: column + 1 });
+          }
         });
         const minutes = cells.reduce((total, cell) => total + (cell.inMonth ? cell.minutes : 0), 0);
         const keyDates = monthKeyDates(first, this.days);
@@ -174,6 +197,14 @@ export default {
           cover: photo ? `${PHOTO_SHADE}, url("${photo}")` : '',
           sum: minutes > 0 ? durationLabel(Math.round(minutes / 60) * 60 || minutes) : '',
           cells,
+          photos: photos.map(each => ({
+            key: `photo:${each.key}`,
+            style: {
+              gridRow: each.row,
+              gridColumn: `${each.from} / ${each.to}`,
+              backgroundImage: `${DAY_SHADE}, url("${each.url}")`,
+            },
+          })),
           dates: dates.shown.map(date => ({ ...date, days: keyDateDays(date) })),
           moreDates: dates.more,
         };
@@ -191,6 +222,7 @@ export default {
       const events = this.shade === 'events';
       const minutes = events ? 0 : worked;
       const event = events ? dayEvent(day) : null;
+      const photo = event && event.photoId ? this.photos[event.photoId] || '' : '';
       const weekend = value.isoWeekday() >= 6;
       const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
       // Only what is still to do gets a dot; what was done shows in the month and the week.
@@ -222,6 +254,7 @@ export default {
         isToday,
         // The entry that colours the day (its id), for joining its days up.
         event: event ? event.ref : '',
+        photo,
         style: event ? { '--event-color': event.color } : null,
         title: parts.filter(Boolean).join(' · '),
         classes: [
@@ -229,6 +262,7 @@ export default {
           {
             'ovy-day--event': Boolean(event),
             'ovy-day--life': Boolean(event && event.kind === 'life'),
+            'ovy-day--photo': Boolean(photo),
             'ovy-day--today': isToday,
             'ovy-day--selected': date === this.selected,
             'ovy-day--off': off,
@@ -521,22 +555,22 @@ export default {
   border-bottom-right-radius: 0;
 }
 
-.ovy-key--first {
-  margin-left: 0;
+// An own entry with a photo: the photo shows through its days, with light numbers.
+.ovy-photo {
+  min-width: 0;
+  border-radius: 7px;
+  background-position: center;
+  background-size: cover;
+  pointer-events: none;
 }
 
-.ovy-key-own {
-  width: 1.7rem;
-  height: 0.95rem;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ov-life) 70%, var(--ov-tint-base));
+.ovy-day.ovy-day--photo {
+  --heat: transparent;
 }
 
-.ovy-key-event {
-  width: 1.7rem;
-  height: 0.95rem;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ov-birthday) var(--ov-event-tint), var(--ov-tint-base));
+.ovy-day.ovy-day--life.ovy-day--photo:not(.ovy-day--today) .ovy-day-number {
+  color: #ffffff !important;
+  text-shadow: 0 0 3px rgba(15, 23, 42, 0.95), 0 1px 2px rgba(15, 23, 42, 0.8);
 }
 
 // The dates of a month worth knowing, under its days.

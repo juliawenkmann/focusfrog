@@ -7,6 +7,7 @@ import {
   lifeEventDays,
   lifeEventInk,
   lifeEventKind,
+  lifeEventMeaning,
   lifeEventWhen,
   mergeLifeEvents,
   newCalendarPhotoId,
@@ -81,18 +82,18 @@ describe('own calendar entries', () => {
 
 describe('an entry’s colour', () => {
   test('is one of Google Calendar’s eleven, each with an ink that reads on it', () => {
-    expect(EVENT_COLORS.map(color => color.name)).toEqual([
-      'Tomato',
-      'Flamingo',
-      'Tangerine',
-      'Banana',
-      'Sage',
-      'Basil',
-      'Peacock',
-      'Blueberry',
-      'Lavender',
-      'Grape',
-      'Graphite',
+    expect(EVENT_COLORS.map(color => `${color.name}: ${color.meaning}`)).toEqual([
+      'Peacock: Holiday',
+      'Basil: Event',
+      'Sage: Social',
+      'Tomato: Deadline',
+      'Tangerine: Trip',
+      'Banana: Appointment',
+      'Grape: Birthday',
+      'Graphite: Other',
+      'Flamingo: ',
+      'Lavender: ',
+      'Blueberry: ',
     ]);
     expect(EVENT_COLORS.every(color => /^#[0-9a-f]{6}$/.test(color.value))).toBe(true);
     expect(EVENT_COLORS.map(color => color.value)).toContain(DEFAULT_EVENT_COLOR);
@@ -108,11 +109,13 @@ describe('an entry’s colour', () => {
       event('c', '2027-01-03', '2027-01-03', { kind: 'trip', color: 'purple' }),
     ]);
     expect(old.color).toBe('');
-    expect(lifeEventColor(old)).toBe('#0ea5e9');
+    expect(lifeEventColor(old)).toBe('#039be5');
+    expect(lifeEventMeaning(old)).toBe('Holiday');
     expect(picked.color).toBe('#8e24aa');
     expect(lifeEventColor(picked)).toBe('#8e24aa');
     expect(odd.color).toBe('');
-    expect(lifeEventColor(odd)).toBe('#10b981');
+    expect(lifeEventColor(odd)).toBe('#f4511e');
+    expect(lifeEventMeaning({ kind: 'event', color: '#e67c73' })).toBe('');
   });
 
   test('what a later version adds to an entry is kept, in a fixed order', () => {

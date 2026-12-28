@@ -17,7 +17,7 @@ div.cim
       )
         option(value="all") Import
         option(v-if="calendar.canHoldBirthdays" value="birthdays") Only birthdays
-        option(value="none") Don’t import
+        option(value="none") {{ calendar.publicHolidays ? 'Only days off' : 'Don’t import' }}
 </template>
 
 <script lang="ts">
@@ -30,6 +30,7 @@ import {
   CalendarImport,
   isBirthdayCalendar,
   isHolidayCalendar,
+  isPublicHolidays,
 } from '~/util/calendarOverview';
 
 export default {
@@ -47,6 +48,8 @@ export default {
         ...calendar,
         color: calendarColor(calendar),
         choice: calendarImport(calendar, calendarImports.choices),
+        // Its days off are on the page in any case (the Days off switch).
+        publicHolidays: isPublicHolidays(calendar),
         // The others are nothing but birthdays, or have none.
         canHoldBirthdays: !isBirthdayCalendar(calendar) && !isHolidayCalendar(calendar),
       }));

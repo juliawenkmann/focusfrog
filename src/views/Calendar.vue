@@ -74,6 +74,9 @@ div.ov-page(:class="'ov-page--' + mode")
   p.ov-notice(v-if="deviceOnly" role="status")
     | Your own entries are kept on this device only. Sign in (the profile, top right) to keep them everywhere.
 
+  p.ov-notice(v-if="cloudWaits" role="status")
+    | Your changes are safe on this device, but the cloud is not taking them at the moment. They are sent as soon as it does.
+
   p.ov-notice(v-if="photoProblem" role="alert") {{ photoProblem }}
     button.ov-notice-button(type="button" @click="photoProblem = ''") OK
 
@@ -175,6 +178,7 @@ import CalendarEventForm from '~/components/calendar/CalendarEventForm.vue';
 import CalendarMonth from '~/components/calendar/CalendarMonth.vue';
 import CalendarWeek from '~/components/calendar/CalendarWeek.vue';
 import CalendarYear from '~/components/calendar/CalendarYear.vue';
+import { useCloudStore } from '~/stores/cloud';
 import { useSettingsStore } from '~/stores/settings';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
 import { calendarImports } from '~/sync/calendarImport';
@@ -273,9 +277,10 @@ const MIN_FIT_HEIGHT = 380;
 // again now and then: what comes back every year, a birthday, can only be seen across years.
 const FEED_REACH_DAYS = 800;
 const FEED_REFRESH_MS = 5 * 60 * 1000;
-// A colour that an older copy of the app dropped is put back at most this often, so that two
-// open copies cannot write against each other without end.
-const RESTORE_EVERY_MS = 60 * 1000;
+// What arrives from the cloud is answered with a save (a dropped colour put back, what only
+// this device had) at most this often, so that two open copies of the app can never write
+// against each other without end: that would use up the cloud's day in an hour.
+const ANSWER_EVERY_MS = 60 * 1000;
 
 const today = () => moment().format(DATE_FORMAT);
 
@@ -393,7 +398,8 @@ export default {
       editorError: '',
       saving: false,
       canPhoto: false,
-      lastRestore: 0,
+      lastAnswer: 0,
+      answerTimer: 0,
       // The Mac's calendar entries (null: none here, as on a phone).
       feed: null as CalendarFeed | null,
       feedRequest: 0,
@@ -456,6 +462,9 @@ export default {
     todosHidden(): boolean {
       return (this.hidden as string[]).includes(FILTER_TODOS);
     },
+    cloudWaits(): boolean {
+      return useCloudStore().status === 'waiting';
+    },
     anyOff(): boolean {
       return (this.filterChips as { off: boolean }[]).some(chip => chip.off);
     },
@@ -470,7 +479,11 @@ export default {
       return (this.events as LifeEvent[]).map(event => event.photoId).filter(Boolean);
     },
     filters(): OverviewFilter[] {
-      return overviewFilters(this.feed ? this.feed.calendars : [], calendarImports.choices);
+      return overviewFilters(
+        this.feed ? this.feed.calendars : [],
+        calendarImports.choices,
+        this.events
+      );
     },
     // The switches: which are off, and which one is shown alone.
     filterChips() {
@@ -632,6 +645,7 @@ export default {
   beforeDestroy() {
     if (this.feedTimer) window.clearInterval(this.feedTimer);
     if (this.todayTimer) window.clearInterval(this.todayTimer);
+    if (this.answerTimer) window.clearTimeout(this.answerTimer);
     this.stopMarking();
     window.removeEventListener('focus', this.refresh);
     window.removeEventListener('keydown', this.handleKeydown);
@@ -664,7 +678,6 @@ export default {
       // A copy of the app from before colours (a phone that has not updated yet) saves the
       // entries back without them: what this device still knows is put back.
       const stored = fromCloud ? restoreColors(read, local) : read;
-      const restored = !sameEvents(stored, read);
       const unsent = readPreference(LIFE_EVENTS_UNSENT_KEY) === '1';
       const events = fromCloud && !unsent ? stored : mergeLifeEvents(local, stored);
       if (!sameEvents(events, this.events)) this.events = events;
@@ -679,12 +692,21 @@ export default {
         }
         return;
       }
-      // Only colours were put back: not more than once in a while (see RESTORE_EVERY_MS).
-      if (restored && sameEvents(events, stored)) {
-        if (Date.now() - this.lastRestore < RESTORE_EVERY_MS) return;
-        this.lastRestore = Date.now();
+      // Colours put back, or what only this device had.
+      if (fromCloud) this.answerCloud();
+      else void this.saveEvents();
+    },
+    answerCloud() {
+      if (this.answerTimer) return;
+      const wait = this.lastAnswer + ANSWER_EVERY_MS - Date.now();
+      if (wait > 0) {
+        this.answerTimer = window.setTimeout(() => {
+          this.answerTimer = 0;
+          this.answerCloud();
+        }, wait);
+        return;
       }
-      // What only this device had is sent now.
+      this.lastAnswer = Date.now();
       void this.saveEvents();
     },
     // Resolves to whether the cloud or FocusFrog's server took the entries.

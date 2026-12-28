@@ -20,12 +20,13 @@ section.ovd(aria-live="polite" :aria-label="longDate")
     :key="own.key"
     type="button"
     :class="{ 'ovd-own--photo': own.photo }"
-    :style="{ '--item-color': own.color }"
+    :style="{ '--item-color': own.color, '--item-ink': own.ink }"
     :title="'Edit ' + own.title"
     @click="$emit('edit', own.ref)"
   )
     img.ovd-own-photo(v-if="own.photo" :src="own.photo" alt="")
     span.ovd-own-text
+      span.ovd-own-kind(v-if="own.kind") {{ own.kind }}
       span.ovd-own-title {{ own.title }}
       span.ovd-own-when {{ own.when }}
       span.ovd-own-notes(v-if="own.notes") {{ own.notes }}
@@ -104,7 +105,7 @@ import {
   OverviewItemKind,
   todosLabel,
 } from '~/util/calendarOverview';
-import { LifeEvent, lifeEventWhen } from '~/util/lifeEvents';
+import { LifeEvent, lifeEventInk, lifeEventWhen } from '~/util/lifeEvents';
 
 const KINDS: Record<OverviewItemKind, { label: string; icon: string }> = {
   life: { label: 'Your entry', icon: 'star' },
@@ -167,6 +168,8 @@ export default {
               ref: item.ref,
               title: item.title,
               color: item.color,
+              kind: item.source,
+              ink: lifeEventInk(item.color),
               when: [event ? lifeEventWhen(event) : '', item.spanDays > 1 ? item.time : '']
                 .filter(Boolean)
                 .join(' · '),
@@ -373,6 +376,19 @@ export default {
   left: 0;
   padding-top: 1.6rem;
   background: linear-gradient(transparent, rgba(15, 23, 42, 0.78));
+}
+
+// What it is, on the colour that says so.
+.ovd-own-kind {
+  align-self: flex-start;
+  margin-bottom: 0.15rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  background: var(--item-color);
+  color: var(--item-ink, #ffffff) !important;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
 }
 
 .ovd-own-title {

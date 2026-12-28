@@ -390,7 +390,7 @@ describe('own entries: a word, a colour, a photo', () => {
     expect(titles(days['2027-08-03'].items)).toEqual(['Lake Garda', 'Pack']);
     expect(days['2027-08-03'].items[0]).toMatchObject({
       kind: 'life',
-      color: '#0ea5e9',
+      color: '#039be5',
       time: 'Day 1 of 12',
       spanDays: 12,
       photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
@@ -428,7 +428,7 @@ describe('own entries: a word, a colour, a photo', () => {
         key: 'garda@2027-08-03',
         ref: 'garda',
         title: 'Lake Garda',
-        color: '#0ea5e9',
+        color: '#039be5',
         photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
         from: 1,
         to: 6,
@@ -495,7 +495,7 @@ describe('own entries: a word, a colour, a photo', () => {
             updatedAt: '',
           },
         ],
-        hidden: [FILTER_LIFE],
+        hidden: ['life:Trip'],
       })
     );
     expect(hidden['2027-08-21'].items).toEqual([]);
@@ -509,12 +509,32 @@ describe('the switches above the calendar', () => {
     { id: 'c', title: 'Kalender', color: '#ff8d28', source: 'Uni' },
     { id: 'd', title: 'Arbeit', color: '#cb30e0', source: 'iCloud' },
   ];
-  const filters = overviewFilters(calendars);
+  const own = (id: string, color: string) => ({
+    id,
+    title: id,
+    kind: 'event' as const,
+    color,
+    from: '2027-01-01',
+    to: '2027-01-01',
+    photoId: '',
+    notes: '',
+    createdAt: '',
+    updatedAt: '',
+  });
+  const mine = [own('Thesis', '#d50000'), own('Rome', '#039be5'), own('Plain', '#e67c73')];
+  const filters = overviewFilters(calendars, {}, mine);
 
   test('own entries, birthdays, todos, days off, and one for each calendar imported', () => {
+    // One for each meaning the own entries have, in their colours: the key to the calendar.
     // None for a calendar of birthdays (they share one), and none for a calendar that only
     // its birthdays are taken from.
+    expect(filters.slice(0, 2)).toMatchObject([
+      { label: 'Holiday', color: '#039be5' },
+      { label: 'Deadline', color: '#d50000' },
+    ]);
     expect(filters.map(filter => filter.key)).toEqual([
+      'life:Holiday',
+      'life:Deadline',
       FILTER_LIFE,
       FILTER_BIRTHDAYS,
       FILTER_TODOS,
@@ -523,28 +543,35 @@ describe('the switches above the calendar', () => {
       'calendar:c',
     ]);
     // Two calendars with one name are told apart by where they come from.
-    expect(filters.slice(4).map(filter => filter.label)).toEqual([
+    expect(filters.slice(6).map(filter => filter.label)).toEqual([
       'Kalender · Exchange',
       'Kalender · Uni',
     ]);
-    expect(filters[1]).toMatchObject({ label: 'Birthdays', color: BIRTHDAY_COLOR });
+    expect(filters[3]).toMatchObject({ label: 'Birthdays', color: BIRTHDAY_COLOR });
     // Without the Mac's calendars (a phone) there are no birthdays to switch.
-    expect(overviewFilters([]).map(filter => filter.key)).toEqual([
-      FILTER_LIFE,
-      FILTER_TODOS,
-      FILTER_DAYS_OFF,
-    ]);
+    expect(overviewFilters([]).map(filter => filter.key)).toEqual([FILTER_TODOS, FILTER_DAYS_OFF]);
+    // An own entry that is a birthday is behind the same switch as those of the calendars.
+    expect(overviewFilters([], {}, [own('Mum', '#8e24aa')])[0].key).toBe(FILTER_BIRTHDAYS);
     // What is imported is chosen under Settings.
     const chosen: Record<string, CalendarImport> = { a: 'none', b: 'none', c: 'none', d: 'all' };
     expect(overviewFilters(calendars, chosen).map(filter => filter.key)).toEqual([
-      FILTER_LIFE,
       FILTER_BIRTHDAYS,
       FILTER_TODOS,
       FILTER_DAYS_OFF,
       'calendar:d',
     ]);
     const none: Record<string, CalendarImport> = { ...chosen, d: 'none' };
-    expect(overviewFilters(calendars, none)).toHaveLength(3);
+    expect(overviewFilters(calendars, none)).toHaveLength(2);
+  });
+
+  test('each own entry follows the switch of its meaning', () => {
+    const on = (hidden: string[]) =>
+      titles(
+        overviewDays(['2027-01-01'], sources({ events: mine, hidden }))['2027-01-01'].items
+      ).sort();
+    expect(on([])).toEqual(['Plain', 'Rome', 'Thesis']);
+    expect(on(['life:Deadline'])).toEqual(['Plain', 'Rome']);
+    expect(on(['life:Holiday', FILTER_LIFE])).toEqual(['Thesis']);
   });
 
   test('a click hides or shows one', () => {
@@ -555,6 +582,8 @@ describe('the switches above the calendar', () => {
   test('"only" shows one alone, and again brings everything back', () => {
     const onlyBirthdays = onlyFilter([FILTER_LIFE], FILTER_BIRTHDAYS, filters);
     expect(onlyBirthdays).toEqual([
+      'life:Holiday',
+      'life:Deadline',
       FILTER_LIFE,
       FILTER_TODOS,
       FILTER_DAYS_OFF,
@@ -659,13 +688,25 @@ describe('birthdays, and what is imported from a calendar', () => {
     expect(overviewStats(Object.values(days))).toMatchObject({ birthdays: 2, events: 3 });
   });
 
-  test('public holidays have a colour of their own, unlike the birthdays', () => {
-    const newYear = overviewDays(
-      overviewDates('week', '2026-01-01'),
-      sources({ entries, calendars, todayKey: '2026-01-01' })
-    )['2026-01-01'];
-    expect(newYear.items[0]).toMatchObject({ title: 'neujahr', color: HOLIDAY_COLOR });
-    const colors = new Map(overviewFilters(calendars).map(each => [each.label, each.color]));
+  test('of the public holidays only the days off are there, unless all are imported', () => {
+    const nikolaus = allDay('nikolaus@1', '2025-12-30', '2025-12-31', 'holidays');
+    const newYearWeek = (imports: Record<string, CalendarImport>) =>
+      overviewDays(
+        overviewDates('week', '2026-01-01'),
+        sources({ entries: [...entries, nikolaus], calendars, imports, todayKey: '2025-12-29' })
+      );
+    // The day off has its name without the calendar; what nobody has off is not there.
+    const days = newYearWeek({});
+    expect(days['2026-01-01']).toMatchObject({ feiertag: 'Neujahr', items: [] });
+    expect(days['2025-12-30'].items).toEqual([]);
+    expect(overviewFilters(calendars).map(each => each.label)).not.toContain('Deutsche Feiertage');
+    const all = newYearWeek({ holidays: 'all' });
+    expect(titles(all['2025-12-30'].items)).toEqual(['nikolaus']);
+    // In a colour of their own, unlike the birthdays.
+    expect(all['2026-01-01'].items[0]).toMatchObject({ title: 'neujahr', color: HOLIDAY_COLOR });
+    const colors = new Map(
+      overviewFilters(calendars, { holidays: 'all' }).map(each => [each.label, each.color])
+    );
     expect(colors.get('Deutsche Feiertage')).toBe(HOLIDAY_COLOR);
     expect(colors.get('Kalender')).toBe('#ff8d28');
     expect(HOLIDAY_COLOR).not.toBe(BIRTHDAY_COLOR);

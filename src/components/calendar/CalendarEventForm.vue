@@ -18,27 +18,38 @@ b-modal(
         autocomplete="off"
         maxlength="120"
       )
-    //- Google Calendar's colours: labels of hidden radio buttons, so the arrow keys choose too.
+    //- What it is gives it its colour. Labels of hidden radio buttons, so the arrow keys
+    //- choose too; the last few are only a colour.
     b-form-group
       template(#label)
-        | Colour
+        | Kind
         span.ove-color-name {{ colorName }}
-      div.ove-colors(role="radiogroup" aria-label="Colour")
-        label.ove-color(
-          v-for="color in colors"
-          :key="color.value || 'as-it-is'"
-          :class="{ 'ove-color--active': draft.color === color.value }"
-          :style="{ '--swatch': color.shown, '--swatch-ink': color.ink }"
-          :title="color.name"
+      div.ove-kinds(role="radiogroup" aria-label="Kind and colour")
+        label.ove-kind(
+          v-for="color in meanings"
+          :key="color.value"
+          :class="{ 'ove-kind--active': draft.color === color.value }"
+          :style="{ '--swatch': color.value, '--swatch-ink': color.ink }"
         )
-          input.ove-hidden-input(
-            v-model="draft.color"
-            type="radio"
-            name="ove-color"
-            :value="color.value"
-            :aria-label="color.name"
+          input.ove-hidden-input(v-model="draft.color" type="radio" name="ove-color" :value="color.value")
+          span.ove-kind-dot(aria-hidden="true")
+          span.ove-kind-label {{ color.meaning }}
+        span.ove-colors
+          label.ove-color(
+            v-for="color in plainColors"
+            :key="color.value"
+            :class="{ 'ove-color--active': draft.color === color.value }"
+            :style="{ '--swatch': color.value, '--swatch-ink': color.ink }"
+            :title="'Only a colour: ' + color.name"
           )
-          icon.ove-color-check(v-if="draft.color === color.value" name="check" scale="0.7")
+            input.ove-hidden-input(
+              v-model="draft.color"
+              type="radio"
+              name="ove-color"
+              :value="color.value"
+              :aria-label="'Only a colour: ' + color.name"
+            )
+            icon.ove-color-check(v-if="draft.color === color.value" name="check" scale="0.7")
     div.ove-dates
       b-form-group(label="From" label-for="ove-from")
         b-form-input#ove-from(v-model="draft.from" type="date" @change="keepOrder")
@@ -61,7 +72,8 @@ b-modal(
       label.ove-photo-add(v-else :class="{ 'ove-photo-add--off': !canPhoto }")
         input.ove-hidden-input(type="file" accept="image/*" :disabled="!canPhoto" @change="pickPhoto")
         icon(name="image" scale="1.3")
-        span.ove-photo-add-text {{ photoPending ? 'The photo is on its way…' : 'Add a photo' }}
+        span.ove-photo-add-text {{ photoText }}
+      p.ove-problem(v-if="photoProblem" role="alert") {{ photoProblem }}
       p.ove-note(v-if="!canPhoto") Photos are kept in your account. Sign in (the profile, top right) to add one.
       p.ove-note(v-else) Kept in your account only: not on the public site, not on GitHub.
 
@@ -89,6 +101,7 @@ import 'vue-awesome/icons/trash-alt';
 import moment from 'moment';
 import type { PropType } from 'vue';
 import { prepareCalendarPhoto } from '~/sync/calendarPhotos';
+import { base64ToBlob } from '~/util/imageResize';
 import {
   DEFAULT_EVENT_COLOR,
   EVENT_COLORS,
@@ -121,11 +134,13 @@ export default {
   },
   data() {
     return {
-      // color: one of EVENT_COLORS, or '' for the colour an older entry has had so far.
+      // color: one of EVENT_COLORS (or another an entry came with).
       draft: { title: '', color: DEFAULT_EVENT_COLOR, from: '', to: '', notes: '' },
       // A photo picked here, shown from this device until it is saved.
       file: null as File | null,
       preview: '',
+      reading: false,
+      photoProblem: '',
       // The entry's photo is to go.
       dropped: false,
       // Asked once more before deleting.
@@ -133,20 +148,21 @@ export default {
     };
   },
   computed: {
-    // The colours to pick from. An entry from before colours also offers the one it has.
-    colors(): { name: string; value: string; shown: string; ink: string }[] {
+    meanings() {
+      return EVENT_COLORS.filter(color => color.meaning);
+    },
+    // An entry in a colour of none of these keeps it on offer.
+    plainColors(): { name: string; value: string; ink: string }[] {
       const event = this.event as LifeEvent | null;
-      const picked = EVENT_COLORS.map(color => ({ ...color, shown: color.value }));
-      return event && !EVENT_COLORS.some(color => color.value === event.color)
-        ? [
-            { name: 'As it is', value: event.color, shown: lifeEventColor(event), ink: '#ffffff' },
-            ...picked,
-          ]
-        : picked;
+      const own = event ? lifeEventColor(event) : '';
+      const plain = EVENT_COLORS.filter(color => !color.meaning);
+      return own && !EVENT_COLORS.some(color => color.value === own)
+        ? [{ name: 'As it is', value: own, ink: '#ffffff' }, ...plain]
+        : plain;
     },
     colorName(): string {
-      const color = this.colors.find(each => each.value === this.draft.color);
-      return color ? color.name : '';
+      const plain = this.plainColors.find(each => each.value === this.draft.color);
+      return plain ? `Only a colour: ${plain.name}` : '';
     },
     datesValid(): boolean {
       return isDate(this.draft.from) && isDate(this.draft.to) && this.draft.to >= this.draft.from;
@@ -164,7 +180,11 @@ export default {
     },
     shownPhoto(): string {
       if (this.preview) return this.preview;
-      return this.dropped ? '' : this.photoUrl;
+      return this.dropped || this.reading ? '' : this.photoUrl;
+    },
+    photoText(): string {
+      if (this.reading) return 'Reading the photo…';
+      return this.photoPending ? 'The photo is on its way…' : 'Add a photo';
     },
     // The entry has a photo that has not arrived from the cloud yet.
     photoPending(): boolean {
@@ -186,7 +206,7 @@ export default {
       this.draft = event
         ? {
             title: event.title,
-            color: event.color,
+            color: lifeEventColor(event),
             from: event.from,
             to: event.to,
             notes: event.notes,
@@ -206,6 +226,8 @@ export default {
       if (this.preview) URL.revokeObjectURL(this.preview);
       this.preview = '';
       this.file = null;
+      this.reading = false;
+      this.photoProblem = '';
     },
     focusTitle() {
       if (!this.event) (this.$refs.title as { focus?: () => void } | undefined)?.focus?.();
@@ -223,8 +245,20 @@ export default {
       if (!file) return;
       this.clearPreview();
       this.file = file;
-      void prepareCalendarPhoto(file);
-      this.preview = URL.createObjectURL(file);
+      this.reading = true;
+      // Shown as it will be saved: also when the browser cannot show the file itself (HEIC).
+      prepareCalendarPhoto(file).then(
+        image => {
+          if (this.file !== file) return;
+          this.reading = false;
+          this.preview = URL.createObjectURL(base64ToBlob(image.data, image.mimeType));
+        },
+        error => {
+          if (this.file !== file) return;
+          this.clearPreview();
+          this.photoProblem = error.message;
+        }
+      );
       this.dropped = false;
     },
     dropPhoto() {
@@ -257,11 +291,61 @@ export default {
   opacity: 0.65;
 }
 
+.ove-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.6rem, 1fr));
+  gap: 0.4rem;
+}
+
+.ove-kind {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.4rem 0.5rem;
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  border-radius: 10px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ove-kind:hover,
+.ove-kind:focus-within {
+  border-color: var(--swatch);
+}
+
+.ove-kind--active {
+  border-color: var(--swatch);
+  background: var(--swatch);
+  color: var(--swatch-ink) !important;
+}
+
+.ove-kind-dot {
+  flex: 0 0 auto;
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 999px;
+  background: var(--swatch);
+}
+
+.ove-kind--active .ove-kind-dot {
+  background: var(--swatch-ink);
+}
+
+.ove-kind-label {
+  overflow: hidden;
+  color: inherit !important;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ove-colors {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  padding: 0.15rem 0.1rem;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.3rem;
 }
 
 // A round swatch; the picked one has a ring and a tick.
@@ -271,8 +355,8 @@ export default {
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
+  width: 1.6rem;
+  height: 1.6rem;
   margin: 0;
   border-radius: 999px;
   background: var(--swatch);

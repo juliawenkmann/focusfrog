@@ -108,7 +108,17 @@ export default {
     workboxOptions: {
       swSrc: './src/sw.js',
       swDest: 'sw.js',
-      exclude: [/\.map$/, /\.(?:png|jpe?g|webp)$/, /^_headers$/],
+      exclude: [
+        /\.map$/,
+        /\.(?:png|jpe?g|webp)$/,
+        /^_headers$/,
+        // The reader of iPhone photos (2 MB) is fetched when one is added, not kept by all.
+        // Told by its content: chunks have no names in the build.
+        ({ asset }) =>
+          asset.name.endsWith('.js') &&
+          asset.source.size() > 1.5 * 1024 * 1024 &&
+          String(asset.source.source()).includes('HeifDecoder'),
+      ],
       maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
     },
   },

@@ -12,7 +12,7 @@ import {
   CalendarInfo,
   timedCalendarOccurrences,
 } from '~/util/calendarEntries';
-import { LifeEvent, lifeEventColor } from '~/util/lifeEvents';
+import { EVENT_COLORS, LifeEvent, lifeEventColor, lifeEventMeaning } from '~/util/lifeEvents';
 import { feiertage } from '~/util/timeOff';
 import { INBOX_PROJECT_COLOR, TodoProject } from '~/util/todoProjects';
 
@@ -237,9 +237,17 @@ export interface OverviewSources {
 
 /* Filters: what the page shows */
 
+// Own entries whose colour has no meaning. The others have a switch for each meaning.
 export const FILTER_LIFE = 'life';
 // Birthdays, from whichever calendar (see birthdayItems).
 export const FILTER_BIRTHDAYS = 'birthdays';
+// The switch an own entry is behind: that of its meaning ("life:Holiday"), and for a birthday
+// the one the calendars' birthdays have.
+export function lifeFilter(event: LifeEvent): string {
+  const meaning = lifeEventMeaning(event);
+  if (meaning === 'Birthday') return FILTER_BIRTHDAYS;
+  return meaning ? `${FILTER_LIFE}:${meaning}` : FILTER_LIFE;
+}
 // Todos, done and due. The heading of a day's own list is the same switch.
 export const FILTER_TODOS = 'todos';
 // Feiertage and holidays.
@@ -263,12 +271,19 @@ const BIRTHDAYS_ONLY_AT_FIRST = [
 const sameText = (a: string, b: string) =>
   a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
+// A calendar of the public holidays. It also names the many days nobody has off (Muttertag,
+// Nikolaus), so at first nothing is taken from it: the Feiertage that are days off are on
+// this page anyway, with their names (util/timeOff.ts).
+export const isPublicHolidays = (calendar: CalendarInfo) =>
+  /feiertag|holiday/i.test(calendar.title);
+
 // The choice made under Settings (by calendar id), or where the calendar starts.
 export function calendarImport(
   calendar: CalendarInfo,
   choices: Record<string, CalendarImport>
 ): CalendarImport {
   if (choices[calendar.id]) return choices[calendar.id];
+  if (isPublicHolidays(calendar)) return 'none';
   return BIRTHDAYS_ONLY_AT_FIRST.some(
     each => sameText(each.title, calendar.title) && sameText(each.source, calendar.source)
   )
@@ -291,7 +306,7 @@ export const HOLIDAY_COLOR = '#0d9488';
 
 // The colour a calendar has on this page: its own, but for the public holidays.
 export const calendarColor = (calendar: CalendarInfo) =>
-  /feiertag|holiday/i.test(calendar.title) ? HOLIDAY_COLOR : calendar.color;
+  isPublicHolidays(calendar) ? HOLIDAY_COLOR : calendar.color;
 
 // What all the times a repeating entry happens have in common: the Mac's helper names each
 // "<item>@<start>".
@@ -333,27 +348,40 @@ export interface OverviewFilter {
   hint: string;
 }
 
-// The switches above the calendar: own entries, birthdays (where the Mac's calendars are
-// read), todos, days off, and one for each of the Mac's other calendars that is imported. The
+// The switches above the calendar, which are its key to the colours too: one for each
+// meaning the own entries have (those in use only), birthdays (where there are any), todos, days off, and one for each of the Mac's other calendars that is imported. The
 // calendars of birthdays are behind the one Birthdays switch. Two calendars with the same
 // name are told apart by where they come from.
 export function overviewFilters(
   calendars: CalendarInfo[],
-  imports: Record<string, CalendarImport> = {}
+  imports: Record<string, CalendarImport> = {},
+  events: LifeEvent[] = []
 ): OverviewFilter[] {
+  const used = new Set(events.map(lifeFilter));
   const shown = calendars.filter(
     calendar => !isBirthdayCalendar(calendar) && calendarImport(calendar, imports) === 'all'
   );
   const titles = new Map<string, number>();
   shown.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
   return [
-    {
-      key: FILTER_LIFE,
-      label: 'Your entries',
-      color: '#039be5',
+    ...EVENT_COLORS.filter(each => used.has(`${FILTER_LIFE}:${each.meaning}`)).map(each => ({
+      key: `${FILTER_LIFE}:${each.meaning}`,
+      label: each.meaning,
+      color: each.value,
       hint: 'What you added here yourself',
-    },
-    ...(calendars.some(calendar => calendarImport(calendar, imports) !== 'none')
+    })),
+    ...(used.has(FILTER_LIFE)
+      ? [
+          {
+            key: FILTER_LIFE,
+            label: 'Without a kind',
+            color: '#7986cb',
+            hint: 'What you added here in a colour of its own',
+          },
+        ]
+      : []),
+    ...(used.has(FILTER_BIRTHDAYS) ||
+    calendars.some(calendar => calendarImport(calendar, imports) !== 'none')
       ? [
           {
             key: FILTER_BIRTHDAYS,
@@ -397,6 +425,8 @@ export function knownHidden(hidden: string[], filters: OverviewFilter[], calenda
   return hidden.filter(
     key =>
       keys.has(key) ||
+      // The own entries may not have arrived yet.
+      key.startsWith(FILTER_LIFE) ||
       (!calendarsKnown && (key.startsWith('calendar:') || key === FILTER_BIRTHDAYS))
   );
 }
@@ -441,7 +471,8 @@ export function overviewDays(
   });
 
   // The owner's own entries, on each of their days.
-  (hidden.has(FILTER_LIFE) ? [] : sources.events).forEach(event => {
+  sources.events.forEach(event => {
+    if (hidden.has(lifeFilter(event))) return;
     const spanDays = day(event.to).diff(day(event.from), 'days') + 1;
     dates.forEach(date => {
       if (date < event.from || date > event.to) return;
@@ -457,12 +488,12 @@ export function overviewDays(
           spanDays === 1
             ? 'All day'
             : `Day ${day(date).diff(day(event.from), 'days') + 1} of ${spanDays}`,
-        source: '',
+        source: lifeEventMeaning(event),
         location: '',
         repeating: false,
         birthday: false,
         ref: event.id,
-        filter: FILTER_LIFE,
+        filter: lifeFilter(event),
         spanDays,
         done: false,
         photoId: event.photoId,

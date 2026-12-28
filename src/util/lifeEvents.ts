@@ -26,30 +26,31 @@ export interface LifeEvent {
 
 export const LIFE_EVENTS_KEY = 'lifeEvents';
 
-// The kinds entries once had, with the colour each still gives an entry without its own.
+// The kinds entries once had, with the colour each gives an entry without its own.
 export const LIFE_EVENT_KINDS: { value: LifeEventKind; label: string; color: string }[] = [
-  { value: 'holiday', label: 'Holiday', color: '#0ea5e9' },
-  { value: 'trip', label: 'Day trip', color: '#10b981' },
-  { value: 'event', label: 'Event', color: '#f43f5e' },
+  { value: 'holiday', label: 'Holiday', color: '#039be5' },
+  { value: 'trip', label: 'Day trip', color: '#f4511e' },
+  { value: 'event', label: 'Event', color: '#0b8043' },
 ];
 
-// The colours an entry can have: Google Calendar's eleven, by their names there. `ink` is
-// the colour of words written on it (dark on the light ones).
-export const EVENT_COLORS: { name: string; value: string; ink: string }[] = [
-  { name: 'Tomato', value: '#d50000', ink: '#ffffff' },
-  { name: 'Flamingo', value: '#e67c73', ink: '#1f2937' },
-  { name: 'Tangerine', value: '#f4511e', ink: '#ffffff' },
-  { name: 'Banana', value: '#f6bf26', ink: '#1f2937' },
-  { name: 'Sage', value: '#33b679', ink: '#1f2937' },
-  { name: 'Basil', value: '#0b8043', ink: '#ffffff' },
-  { name: 'Peacock', value: '#039be5', ink: '#ffffff' },
-  { name: 'Blueberry', value: '#3f51b5', ink: '#ffffff' },
-  { name: 'Lavender', value: '#7986cb', ink: '#ffffff' },
-  { name: 'Grape', value: '#8e24aa', ink: '#ffffff' },
-  { name: 'Graphite', value: '#616161', ink: '#ffffff' },
+// The colours an entry can have: Google Calendar's eleven, by their names there. A colour
+// says what an entry is (`meaning`), so the calendar can be read at a glance; three have no
+// meaning of their own. `ink` is the colour of words written on it (dark on the light ones).
+export const EVENT_COLORS: { name: string; value: string; ink: string; meaning: string }[] = [
+  { name: 'Peacock', value: '#039be5', ink: '#ffffff', meaning: 'Holiday' },
+  { name: 'Basil', value: '#0b8043', ink: '#ffffff', meaning: 'Event' },
+  { name: 'Sage', value: '#33b679', ink: '#1f2937', meaning: 'Social' },
+  { name: 'Tomato', value: '#d50000', ink: '#ffffff', meaning: 'Deadline' },
+  { name: 'Tangerine', value: '#f4511e', ink: '#ffffff', meaning: 'Trip' },
+  { name: 'Banana', value: '#f6bf26', ink: '#1f2937', meaning: 'Appointment' },
+  { name: 'Grape', value: '#8e24aa', ink: '#ffffff', meaning: 'Birthday' },
+  { name: 'Graphite', value: '#616161', ink: '#ffffff', meaning: 'Other' },
+  { name: 'Flamingo', value: '#e67c73', ink: '#1f2937', meaning: '' },
+  { name: 'Lavender', value: '#7986cb', ink: '#ffffff', meaning: '' },
+  { name: 'Blueberry', value: '#3f51b5', ink: '#ffffff', meaning: '' },
 ];
-// What a new entry starts with.
-export const DEFAULT_EVENT_COLOR = '#039be5';
+// What a new entry starts with: an event.
+export const DEFAULT_EVENT_COLOR = '#0b8043';
 
 const DATE = 'YYYY-MM-DD';
 const COLOR = /^#[0-9a-f]{6}$/;
@@ -65,6 +66,12 @@ export function lifeEventKind(kind: unknown) {
 // The colour an entry is drawn in: its own, or the one of the kind it once had.
 export function lifeEventColor(event: Pick<LifeEvent, 'color' | 'kind'>): string {
   return event.color || lifeEventKind(event.kind).color;
+}
+
+// What an entry is, by its colour: "Holiday", "Deadline"; '' for a colour without a meaning.
+export function lifeEventMeaning(event: Pick<LifeEvent, 'color' | 'kind'>): string {
+  const color = lifeEventColor(event);
+  return EVENT_COLORS.find(each => each.value === color)?.meaning || '';
 }
 
 // The colour of words on an entry's colour.
