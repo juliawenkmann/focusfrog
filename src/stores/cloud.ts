@@ -13,6 +13,7 @@ import {
 } from '~/sync/cloud';
 import { IS_CLOUD_BUILD } from '~/sync/config';
 import { startBirthdayTodos } from '~/sync/birthdayTodos';
+import { startCalendarCopy } from '~/sync/calendarCopy';
 import { startDaySumUploads } from '~/sync/daySums';
 import { startMacBridge } from '~/sync/macBridge';
 import { startVisionImageBackfill } from '~/sync/visionImages';
@@ -49,6 +50,7 @@ export const useCloudStore = defineStore('cloud', {
       void startCloud();
       connectCloudSettings();
       startBirthdayTodos();
+      startCalendarCopy();
       if (!IS_CLOUD_BUILD) {
         startDaySumUploads();
         startVisionImageBackfill();

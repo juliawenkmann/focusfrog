@@ -3,7 +3,7 @@
 div.cim
   strong.cim-title Calendars to import
   p.cim-text
-    | {{ calendars.length > 0 ? 'What the Calendar page takes from each. It then has a switch there to show or hide it.' : emptyText }}
+    | {{ calendars.length > 0 ? 'What the Calendar page takes from each. It is kept in your account too, so that your phone can show it; the rest stays on this Mac.' : emptyText }}
   //- The account the owner signs in with is the one wanted: say how it gets here.
   p.cim-missing(v-if="missing")
     strong {{ missing }}
@@ -27,6 +27,7 @@ div.cim
 <script lang="ts">
 import { useCloudStore } from '~/stores/cloud';
 import { calendarImports, setCalendarImport } from '~/sync/calendarImport';
+import { copyCalendarsSoon } from '~/sync/calendarCopy';
 import { calendarFeedSource, fetchCalendarFeed } from '~/sync/calendarFeed';
 import { isCalendarOf } from '~/util/birthdays';
 import type { CalendarFeed } from '~/util/calendarEntries';
@@ -74,7 +75,7 @@ export default {
     },
     emptyText(): string {
       if (!calendarFeedSource()) {
-        return 'Your calendars are read on your Mac: open FocusFrog there to choose them.';
+        return 'Your calendars are read on your Mac: open FocusFrog there to choose them. What you import is shown here too.';
       }
       if (!this.loaded) return 'Looking for your calendars…';
       if (!this.feed) return 'FocusFrog on this Mac cannot be reached. Open the FocusFrog app.';
@@ -91,6 +92,7 @@ export default {
   methods: {
     choose(id: string, choice: string) {
       setCalendarImport(id, choice as CalendarImportChoice);
+      copyCalendarsSoon();
     },
   },
 };

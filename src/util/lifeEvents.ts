@@ -34,8 +34,9 @@ export const LIFE_EVENT_KINDS: { value: LifeEventKind; label: string; color: str
 ];
 
 // The colours an entry can have: Google Calendar's eleven, by their names there. A colour
-// says what an entry is (`meaning`), so the calendar can be read at a glance; three have no
-// meaning of their own. `ink` is the colour of words written on it (dark on the light ones).
+// says what an entry is (`meaning`), so the calendar can be read at a glance. The three that
+// say nothing are no longer offered; entries that have one keep it. `ink` is the colour of
+// words written on it (dark on the light ones).
 export const EVENT_COLORS: { name: string; value: string; ink: string; meaning: string }[] = [
   { name: 'Peacock', value: '#039be5', ink: '#ffffff', meaning: 'Holiday' },
   { name: 'Basil', value: '#0b8043', ink: '#ffffff', meaning: 'Event' },

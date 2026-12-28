@@ -99,6 +99,7 @@ div.ov-page(:class="'ov-page--' + mode")
         :days="days"
         :worked="worked"
         :shade="shade"
+        :calendars="calendarKeys"
         :photos="photos"
         :selected="selected"
         :marked="marked"
@@ -193,6 +194,7 @@ import {
   removeCalendarPhoto,
 } from '~/sync/calendarPhotos';
 import { isBirthdayEvent, isBirthdayOn, ListedBirthday, newBirthdays } from '~/util/birthdays';
+import { readCalendarCopy } from '~/util/calendarCopy';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
   BIRTHDAY_COLOR,
@@ -409,6 +411,8 @@ export default {
       answerTimer: 0,
       // The Mac's calendar entries (null: none here, as on a phone).
       feed: null as CalendarFeed | null,
+      // The copy of them in the owner's cloud, for where there are none.
+      copied: null as ReturnType<typeof readCalendarCopy>,
       feedRequest: 0,
       feedTimer: 0,
       // What the filters hide.
@@ -454,8 +458,8 @@ export default {
         events: this.events,
         todos: this.todos,
         projects: this.projects,
-        entries: this.feed ? this.feed.events : [],
-        calendars: this.feed ? this.feed.calendars : [],
+        entries: this.shownFeed ? this.shownFeed.events : [],
+        calendars: this.shownFeed ? this.shownFeed.calendars : [],
         imports: this.imports,
         hidden: this.hidden,
         holidays: new Set(
@@ -485,15 +489,29 @@ export default {
     photoIds(): string[] {
       return (this.events as LifeEvent[]).map(event => event.photoId).filter(Boolean);
     },
+    shownFeed(): CalendarFeed | null {
+      return this.feed || (this.copied ? this.copied.feed : null);
+    },
     imports(): Record<string, CalendarImport> {
+      if (!this.feed && this.copied) return this.copied.imports;
       return importsFor(
-        this.feed ? this.feed.calendars : [],
+        this.shownFeed ? this.shownFeed.calendars : [],
         calendarImports.choices,
         useCloudStore().email
       );
     },
     filters(): OverviewFilter[] {
-      return overviewFilters(this.feed ? this.feed.calendars : [], this.imports, this.events);
+      return overviewFilters(
+        this.shownFeed ? this.shownFeed.calendars : [],
+        this.imports,
+        this.events
+      );
+    },
+    // The imported calendars and their colours, for the year's key.
+    calendarKeys(): { label: string; color: string }[] {
+      return (this.filters as OverviewFilter[])
+        .filter(filter => filter.key.startsWith('calendar:'))
+        .map(({ label, color }) => ({ label, color }));
     },
     // The switches: which are off, and which one is shown alone.
     filterChips() {
@@ -636,6 +654,11 @@ export default {
       'hook:beforeDestroy',
       // Added or changed on another device (or the first copy after signing in).
       onStoredValueChange(LIFE_EVENTS_KEY, value => this.applyEvents(value, true))
+    );
+    void this.loadCopy();
+    this.$once(
+      'hook:beforeDestroy',
+      onStoredValueChange('calendarCopy', () => void this.loadCopy())
     );
     void this.loadFeed();
     this.feedTimer = window.setInterval(() => void this.loadFeed(), FEED_REFRESH_MS);
@@ -851,6 +874,9 @@ export default {
       } finally {
         this.saving = false;
       }
+    },
+    async loadCopy() {
+      this.copied = readCalendarCopy((await peekStoredValue('calendarCopy')).value);
     },
     // Asked for when the page opens, now and then, and when the window comes back.
     async loadFeed() {

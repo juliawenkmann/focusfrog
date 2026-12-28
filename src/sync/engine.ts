@@ -159,6 +159,11 @@ export class KeySync {
     this.track(this.backend.write(this.spec, writes));
   }
 
+  // Has the server said what it holds (not only this device's copy of it)?
+  hasServerCopy(): boolean {
+    return this.serverSeen;
+  }
+
   // Adds items the cloud has never seen, not even deleted, and touches no other. Before the
   // server answered this device could miss some: then nothing is added.
   addNew(items: unknown[]): boolean {

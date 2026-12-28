@@ -8,6 +8,7 @@ export type SyncedKey =
   | 'manualWork'
   | 'pomodoroSessions'
   | 'lifeEvents'
+  | 'calendarCopy'
   | 'visionBoard'
   | 'todoDayPlan'
   | 'todoFrog'
@@ -42,6 +43,9 @@ export const KEY_SPECS: Record<SyncedKey, KeySpec> = {
   pomodoroSessions: { kind: 'items', collection: 'pomodoroSessions', localServer: true },
   // The owner's own entries on the Calendar page: holidays, day trips (util/lifeEvents.ts).
   lifeEvents: { kind: 'items', collection: 'lifeEvents', localServer: true },
+  // What is imported from the Mac's calendars, a record for each month: for the phone
+  // (util/calendarCopy.ts).
+  calendarCopy: { kind: 'records', collection: 'calendarMonths' },
   visionBoard: { kind: 'board', collection: 'visionItems', localServer: true },
   todoDayPlan: { kind: 'state', collection: 'state', docId: 'todoDayPlan', localServer: true },
   todoFrog: { kind: 'state', collection: 'state', docId: 'todoFrog', localServer: true },

@@ -351,6 +351,25 @@ describe('state and photos', () => {
     await assertFails(setDoc(ownerDoc('state', 'everything'), state));
   });
 
+  test('months of the imported calendars keep their shape, and are only the owner’s', async () => {
+    const month = {
+      calendars: [],
+      entries: [{ title: 'Concert', start: '2027-01-05' }],
+      device: 'mac',
+    };
+    await assertSucceeds(setDoc(ownerDoc('calendarMonths', '2027-01'), month));
+    await assertSucceeds(
+      setDoc(ownerDoc('calendarMonths', 'calendars'), { ...month, entries: [] })
+    );
+    await assertFails(setDoc(ownerDoc('calendarMonths', 'anything'), month));
+    await assertFails(setDoc(ownerDoc('calendarMonths', '2027-02'), { ...month, more: true }));
+    await assertFails(setDoc(ownerDoc('calendarMonths', '2027-02'), { ...month, entries: 'x' }));
+    const stranger = env
+      .authenticatedContext('stranger-uid', { email: 'someone@example.com' })
+      .firestore();
+    await assertFails(getDoc(doc(stranger, 'users', OWNER_UID, 'calendarMonths', '2027-01')));
+  });
+
   test('photos must be small WebP or JPEG images', async () => {
     const photo = {
       data: 'UklGRg==',

@@ -127,12 +127,25 @@ service cloud.firestore {
         validSums(data);
     }
 
+    // What the owner imports from the Mac's calendars, for the phone: one document for each
+    // month, and one ("calendars") that names the calendars.
+    function validCalendarMonth(id) {
+      let data = request.resource.data;
+      return (id == 'calendars' || id.matches('^[0-9]{4}-[0-9]{2}$')) &&
+        data.keys().hasAll(['calendars', 'entries', 'device']) &&
+        data.keys().hasOnly(['calendars', 'entries', 'device']) &&
+        data.calendars is list && data.calendars.size() <= 100 &&
+        data.entries is list && data.entries.size() <= 1000 &&
+        shortString(data.device, 80);
+    }
+
     function validDoc(collection, id) {
       return (isItemCollection(collection) && validItem(id)) ||
         (collection == 'state' && validState(id)) ||
         (collection == 'visionImages' && validImage()) ||
         (collection == 'days' && validDay(id)) ||
-        (collection == 'weeks' && validWeek(id));
+        (collection == 'weeks' && validWeek(id)) ||
+        (collection == 'calendarMonths' && validCalendarMonth(id));
     }
 
     // An edit made offline that arrives after a newer edit from another device is

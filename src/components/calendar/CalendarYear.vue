@@ -4,8 +4,11 @@
 div.ovy(:style="{ '--date-lines': dateLines }")
   div.ovy-bar
     div.ovy-legend(aria-hidden="true")
+      //- What each colour means, also those not in use yet.
       template(v-if="shade === 'events'")
-        span.ovy-legend-text Each day has the colour of its switch above
+        span.ovy-key(v-for="key in colorKeys" :key="key.label")
+          span.ovy-key-color(:style="{ '--event-color': key.color }")
+          span.ovy-legend-text {{ key.label }}
       template(v-else)
         span.ovy-legend-text Less
         span.ovy-swatch(v-for="level in 5" :key="level" :class="'ovy-heat-' + shade + '-' + (level - 1)")
@@ -39,13 +42,6 @@ div.ovy(:style="{ '--date-lines': dateLines }")
         span.ovy-month-sum(v-if="month.sum") {{ month.sum }}
       div.ovy-days
         span.ovy-weekday(v-for="(letter, index) in weekdays" :key="'wd-' + index") {{ letter }}
-        //- An own entry's photo lies under its days, once across all it has in a week.
-        span.ovy-photo(
-          v-for="photo in month.photos"
-          :key="photo.key"
-          :style="photo.style"
-          aria-hidden="true"
-        )
         template(v-for="cell in month.cells")
           button.ovy-day(
             v-if="cell.inMonth"
@@ -63,7 +59,7 @@ div.ovy(:style="{ '--date-lines': dateLines }")
           )
             span.ovy-day-number {{ cell.number }}
             span.ovy-day-dot(v-if="cell.todos > 0" aria-hidden="true")
-          span.ovy-gap(v-else :key="month.date + cell.date" :style="cell.style" aria-hidden="true")
+          span.ovy-gap(v-else :key="month.date + cell.date" aria-hidden="true")
       //- The dates of the month worth knowing: trips, birthdays, Feiertage, holidays.
       ul.ovy-dates(v-if="shade === 'events'" :class="{ 'ovy-dates--none': month.dates.length === 0 }")
         li(v-for="date in month.dates" :key="date.key")
@@ -95,6 +91,7 @@ import {
   OverviewDay,
   pickKeyDates,
 } from '~/util/calendarOverview';
+import { EVENT_COLORS } from '~/util/lifeEvents';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 // How many days of the month a date takes, less one.
@@ -104,8 +101,6 @@ const keyDateLength = (date: KeyDate) =>
 const MAX_DATES = 4;
 // Over a month's photo, so that its name stays readable.
 const PHOTO_SHADE = 'linear-gradient(rgba(15, 23, 42, 0.5), rgba(15, 23, 42, 0.12))';
-// The same for the small days, whose numbers are all over it.
-const DAY_SHADE = 'linear-gradient(rgba(15, 23, 42, 0.3), rgba(15, 23, 42, 0.3))';
 
 export default {
   name: 'CalendarYear',
@@ -116,6 +111,8 @@ export default {
     // Minutes worked per day.
     worked: { type: Object as PropType<Record<string, number>>, required: true },
     shade: { type: String as PropType<'events' | 'hours'>, required: true },
+    // The imported calendars, each with its colour.
+    calendars: { type: Array as PropType<{ label: string; color: string }[]>, default: () => [] },
     // The photos of the own entries that have arrived: a url for each photo id.
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
@@ -137,6 +134,15 @@ export default {
     };
   },
   computed: {
+    colorKeys(): { label: string; color: string }[] {
+      return [
+        ...EVENT_COLORS.filter(color => color.meaning).map(color => ({
+          label: color.meaning,
+          color: color.value,
+        })),
+        ...this.calendars,
+      ];
+    },
     // The longest list of dates under a month: every month keeps that much room, so the
     // days are the same size in all twelve.
     dateLines(): number {
@@ -151,14 +157,7 @@ export default {
         const value = moment(first, DATE_FORMAT);
         const cells = monthWeeks(first)
           .flatMap(week => week.days)
-          .map((cell, index) => {
-            // Each day names its place (the letters are the first row), so that a photo can
-            // lie under it without moving it on.
-            const place = { gridRow: Math.floor(index / 7) + 2, gridColumn: (index % 7) + 1 };
-            if (!cell.inMonth) return { date: cell.date, inMonth: false, style: place };
-            const own = this.cell(cell.date);
-            return { ...own, style: { ...own.style, ...place } };
-          });
+          .map(cell => (cell.inMonth ? this.cell(cell.date) : { date: cell.date, inMonth: false }));
         // An entry over several days reads as one band: its days join up within a week.
         cells.forEach((cell, index) => {
           if (!cell.inMonth || !cell.event) return;
@@ -168,18 +167,6 @@ export default {
             'ovy-day--join-left': same(cells[index - 1], index % 7 !== 0),
             'ovy-day--join-right': same(cells[index + 1], index % 7 !== 6),
           });
-        });
-        const photos = [] as { key: string; url: string; row: number; from: number; to: number }[];
-        cells.forEach((cell, index) => {
-          if (!cell.inMonth || !cell.photo) return;
-          const row = Math.floor(index / 7) + 2;
-          const column = (index % 7) + 1;
-          const last = photos[photos.length - 1];
-          if (last && last.url === cell.photo && last.row === row && last.to === column) {
-            last.to = column + 1;
-          } else {
-            photos.push({ key: cell.date, url: cell.photo, row, from: column, to: column + 1 });
-          }
         });
         const minutes = cells.reduce((total, cell) => total + (cell.inMonth ? cell.minutes : 0), 0);
         const keyDates = monthKeyDates(first, this.days);
@@ -197,14 +184,6 @@ export default {
           cover: photo ? `${PHOTO_SHADE}, url("${photo}")` : '',
           sum: minutes > 0 ? durationLabel(Math.round(minutes / 60) * 60 || minutes) : '',
           cells,
-          photos: photos.map(each => ({
-            key: `photo:${each.key}`,
-            style: {
-              gridRow: each.row,
-              gridColumn: `${each.from} / ${each.to}`,
-              backgroundImage: `${DAY_SHADE}, url("${each.url}")`,
-            },
-          })),
           dates: dates.shown.map(date => ({ ...date, days: keyDateDays(date) })),
           moreDates: dates.more,
         };
@@ -222,7 +201,6 @@ export default {
       const events = this.shade === 'events';
       const minutes = events ? 0 : worked;
       const event = events ? dayEvent(day) : null;
-      const photo = event && event.photoId ? this.photos[event.photoId] || '' : '';
       const weekend = value.isoWeekday() >= 6;
       const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
       // Only what is still to do gets a dot; what was done shows in the month and the week.
@@ -254,7 +232,6 @@ export default {
         isToday,
         // The entry that colours the day (its id), for joining its days up.
         event: event ? event.ref : '',
-        photo,
         style: event ? { '--event-color': event.color } : null,
         title: parts.filter(Boolean).join(' · '),
         classes: [
@@ -262,7 +239,6 @@ export default {
           {
             'ovy-day--event': Boolean(event),
             'ovy-day--life': Boolean(event && event.kind === 'life'),
-            'ovy-day--photo': Boolean(photo),
             'ovy-day--today': isToday,
             'ovy-day--selected': date === this.selected,
             'ovy-day--off': off,
@@ -555,22 +531,12 @@ export default {
   border-bottom-right-radius: 0;
 }
 
-// An own entry with a photo: the photo shows through its days, with light numbers.
-.ovy-photo {
-  min-width: 0;
-  border-radius: 7px;
-  background-position: center;
-  background-size: cover;
-  pointer-events: none;
-}
-
-.ovy-day.ovy-day--photo {
-  --heat: transparent;
-}
-
-.ovy-day.ovy-day--life.ovy-day--photo:not(.ovy-day--today) .ovy-day-number {
-  color: #ffffff !important;
-  text-shadow: 0 0 3px rgba(15, 23, 42, 0.95), 0 1px 2px rgba(15, 23, 42, 0.8);
+// The colour as the days have it.
+.ovy-key-color {
+  width: 1.1rem;
+  height: 0.95rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--event-color) 70%, var(--ov-tint-base));
 }
 
 // The dates of a month worth knowing, under its days.

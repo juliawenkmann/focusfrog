@@ -338,14 +338,16 @@ export const calendarItemId = (entry: Pick<CalendarEntry, 'id'>) => entry.id.spl
 // The entries that are birthdays, by calendarItemId: those of a birthday calendar, and every
 // all-day entry of a single day that comes back each year on the same date ("Ada", every
 // 14 March, in a calendar of one's own). Seen only across years, so `entries` has to be all
-// the Mac has read, not one month of it.
+// the Mac has read, not one month of it. An entry of the copy in the cloud says so itself, by
+// its id (util/calendarCopy.ts).
 export function birthdayItems(entries: CalendarEntry[], calendars: CalendarInfo[]): Set<string> {
   const byId = new Map(calendars.map(calendar => [calendar.id, calendar]));
   const birthdays = new Set<string>();
   const dates = new Map<string, string[]>();
   entries.forEach(entry => {
     const calendar = byId.get(entry.calendarId);
-    if (calendar && isBirthdayCalendar(calendar)) birthdays.add(calendarItemId(entry));
+    if (entry.id.startsWith('birthday:')) birthdays.add(calendarItemId(entry));
+    else if (calendar && isBirthdayCalendar(calendar)) birthdays.add(calendarItemId(entry));
     else if (entry.allDay && !(calendar && isHolidayCalendar(calendar))) {
       const oneDay = day(entry.end).diff(day(entry.start), 'days') === 1;
       const item = calendarItemId(entry);

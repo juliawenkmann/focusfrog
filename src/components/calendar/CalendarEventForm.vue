@@ -19,7 +19,7 @@ b-modal(
         maxlength="120"
       )
     //- What it is gives it its colour. Labels of hidden radio buttons, so the arrow keys
-    //- choose too; the last few are only a colour.
+    //- choose too.
     b-form-group
       template(#label)
         | Kind
@@ -34,7 +34,7 @@ b-modal(
           input.ove-hidden-input(v-model="draft.color" type="radio" name="ove-color" :value="color.value")
           span.ove-kind-dot(aria-hidden="true")
           span.ove-kind-label {{ color.meaning }}
-        span.ove-colors
+        span.ove-colors(v-if="plainColors.length > 0")
           label.ove-color(
             v-for="color in plainColors"
             :key="color.value"
@@ -119,6 +119,8 @@ import {
   EVENT_COLORS,
   LifeEvent,
   lifeEventColor,
+  lifeEventInk,
+  lifeEventMeaning,
   lifeEventDays,
 } from '~/util/lifeEvents';
 
@@ -169,14 +171,11 @@ export default {
     meanings() {
       return EVENT_COLORS.filter(color => color.meaning);
     },
-    // An entry in a colour of none of these keeps it on offer.
+    // Every colour on offer says what the entry is. One that has another keeps it.
     plainColors(): { name: string; value: string; ink: string }[] {
       const event = this.event as LifeEvent | null;
-      const own = event ? lifeEventColor(event) : '';
-      const plain = EVENT_COLORS.filter(color => !color.meaning);
-      return own && !EVENT_COLORS.some(color => color.value === own)
-        ? [{ name: 'As it is', value: own, ink: '#ffffff' }, ...plain]
-        : plain;
+      const own = event && !lifeEventMeaning(event) ? lifeEventColor(event) : '';
+      return own ? [{ name: 'as it is', value: own, ink: lifeEventInk(own) }] : [];
     },
     colorName(): string {
       const plain = this.plainColors.find(each => each.value === this.draft.color);
