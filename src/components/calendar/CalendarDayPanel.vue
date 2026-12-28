@@ -54,8 +54,9 @@ section.ovd(aria-live="polite" :aria-label="longDate")
           | {{ meta(item) }}
   p.ovd-empty(v-else-if="ownEntries.length === 0 && todoItems.length === 0") {{ emptyText }}
 
-  //- The day's todos, apart from the rest, with their own switch: shown or hidden.
-  div.ovd-todos(v-if="todoItems.length > 0")
+  //- The day's todos, apart from the rest, with their own switch: shown or hidden. While
+  //- they are hidden the switch stays, also on a day without todos: it is the way back.
+  div.ovd-todos(v-if="todoItems.length > 0 || todosHidden")
     button.ovd-todos-head(
       type="button"
       :aria-expanded="todosHidden ? 'false' : 'true'"
@@ -64,7 +65,7 @@ section.ovd(aria-live="polite" :aria-label="longDate")
     )
       icon.ovd-todos-icon(name="tasks" scale="0.72")
       span.ovd-todos-title {{ todosTitle }}
-      span.ovd-todos-count {{ todoItems.length }}
+      span.ovd-todos-count(v-if="todoItems.length > 0") {{ todoItems.length }}
       span.ovd-todos-switch {{ todosHidden ? 'Show' : 'Hide' }}
     ul.ovd-list(v-if="!todosHidden")
       li.ovd-item(
@@ -201,7 +202,7 @@ export default {
       return this.day.items.filter(item => item.kind === 'todo');
     },
     todosTitle(): string {
-      return todosLabel(this.day.items);
+      return this.todoItems.length > 0 ? todosLabel(this.day.items) : 'Todos hidden';
     },
     emptyText(): string {
       if (!this.loaded) return 'Loading…';
