@@ -90,10 +90,10 @@ describe('an entry’s colour', () => {
       'Tangerine: Trip',
       'Banana: Appointment',
       'Grape: Birthday',
+      'Blueberry: Info',
       'Graphite: Other',
       'Flamingo: ',
       'Lavender: ',
-      'Blueberry: ',
     ]);
     expect(EVENT_COLORS.every(color => /^#[0-9a-f]{6}$/.test(color.value))).toBe(true);
     expect(EVENT_COLORS.map(color => color.value)).toContain(DEFAULT_EVENT_COLOR);

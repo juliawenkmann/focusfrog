@@ -34,7 +34,7 @@ export const LIFE_EVENT_KINDS: { value: LifeEventKind; label: string; color: str
 ];
 
 // The colours an entry can have: Google Calendar's eleven, by their names there. A colour
-// says what an entry is (`meaning`), so the calendar can be read at a glance. The three that
+// says what an entry is (`meaning`), so the calendar can be read at a glance. The two that
 // say nothing are no longer offered; entries that have one keep it. `ink` is the colour of
 // words written on it (dark on the light ones).
 export const EVENT_COLORS: { name: string; value: string; ink: string; meaning: string }[] = [
@@ -45,10 +45,10 @@ export const EVENT_COLORS: { name: string; value: string; ink: string; meaning: 
   { name: 'Tangerine', value: '#f4511e', ink: '#ffffff', meaning: 'Trip' },
   { name: 'Banana', value: '#f6bf26', ink: '#1f2937', meaning: 'Appointment' },
   { name: 'Grape', value: '#8e24aa', ink: '#ffffff', meaning: 'Birthday' },
+  { name: 'Blueberry', value: '#3f51b5', ink: '#ffffff', meaning: 'Info' },
   { name: 'Graphite', value: '#616161', ink: '#ffffff', meaning: 'Other' },
   { name: 'Flamingo', value: '#e67c73', ink: '#1f2937', meaning: '' },
   { name: 'Lavender', value: '#7986cb', ink: '#ffffff', meaning: '' },
-  { name: 'Blueberry', value: '#3f51b5', ink: '#ffffff', meaning: '' },
 ];
 // What a new entry starts with: an event.
 export const DEFAULT_EVENT_COLOR = '#0b8043';

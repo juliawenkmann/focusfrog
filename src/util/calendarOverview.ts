@@ -16,6 +16,7 @@ import { isBirthdayEvent, isBirthdayOn, isCalendarOf, samePerson } from '~/util/
 import { EVENT_COLORS, LifeEvent, lifeEventColor, lifeEventMeaning } from '~/util/lifeEvents';
 import { feiertage } from '~/util/timeOff';
 import { INBOX_PROJECT_COLOR, TodoProject } from '~/util/todoProjects';
+import type { UniversityDate } from '~/util/universityDates';
 
 export type OverviewMode = 'year' | 'month' | 'week';
 export const OVERVIEW_MODES: OverviewMode[] = ['year', 'month', 'week'];
@@ -219,6 +220,8 @@ export interface OverviewDay {
 export interface OverviewSources {
   // The owner's own entries.
   events: LifeEvent[];
+  // The dates of the university year (util/universityDates.ts).
+  university?: UniversityDate[];
   todos: OverviewTodo[];
   projects: TodoProject[];
   // The Mac's calendar entries: all of them, not only those of the days asked for, so that
@@ -379,9 +382,13 @@ export interface OverviewFilter {
 export function overviewFilters(
   calendars: CalendarInfo[],
   imports: Record<string, CalendarImport> = {},
-  events: LifeEvent[] = []
+  events: LifeEvent[] = [],
+  university: UniversityDate[] = []
 ): OverviewFilter[] {
-  const used = new Set(events.map(lifeFilter));
+  const used = new Set([
+    ...events.map(lifeFilter),
+    ...university.map(each => `${FILTER_LIFE}:${each.kind}`),
+  ]);
   const shown = calendars.filter(
     calendar => !isBirthdayCalendar(calendar) && calendarImport(calendar, imports) === 'all'
   );
@@ -527,6 +534,32 @@ export function overviewDays(
     });
   });
 
+  // The dates of the university year: to know, or to be done by then. Read only, behind the
+  // switches the own entries of these kinds have.
+  (sources.university || []).forEach(({ date, title, kind }) => {
+    const filter = `${FILTER_LIFE}:${kind}`;
+    if (!days[date] || hidden.has(filter)) return;
+    days[date].items.push({
+      key: `university:${title}@${date}`,
+      kind: 'calendar',
+      title,
+      color: EVENT_COLORS.find(each => each.meaning === kind)?.value || '#3f51b5',
+      allDay: true,
+      startMinute: -1,
+      endMinute: -1,
+      time: kind,
+      source: 'University',
+      location: '',
+      repeating: false,
+      birthday: false,
+      ref: `university:${title}@${date}`,
+      filter,
+      spanDays: 1,
+      done: false,
+      photoId: '',
+    });
+  });
+
   const projects = new Map(sources.projects.map(project => [project.id, project]));
 
   // The Mac's calendars, as far as they are imported. A birthday is shown as one, whatever
@@ -658,8 +691,11 @@ const isAllDayEntry = (item: OverviewItem) =>
 export function dayEvent(of: OverviewDay | undefined): OverviewItem | null {
   const events = (of ? of.items : []).filter(isAllDayEntry);
   if (events.length === 0) return null;
+  // An info comes last: it has no claim on a day that has something of its own.
   const weight = (item: OverviewItem) =>
-    (item.kind === 'life' && !item.birthday ? 100000 : 0) + item.spanDays;
+    item.filter === `${FILTER_LIFE}:Info` && item.kind === 'calendar'
+      ? 0
+      : (item.kind === 'life' && !item.birthday ? 100000 : 0) + item.spanDays;
   return events.reduce((best, item) => (weight(item) > weight(best) ? item : best));
 }
 
@@ -675,6 +711,8 @@ export interface KeyDate {
   color: string;
   // An own entry's photo, '' otherwise.
   photoId: string;
+  // A deadline: never among those left out.
+  deadline?: boolean;
 }
 
 // An own entry drawn as one band across the days it has in a row of days (a week).
@@ -758,6 +796,7 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
           kind: item.kind === 'life' && !item.birthday ? 'life' : 'event',
           color: item.color,
           photoId: item.photoId,
+          ...(item.filter === `${FILTER_LIFE}:Deadline` ? { deadline: true } : null),
         });
       }
     });
@@ -807,7 +846,7 @@ export function pickKeyDates(dates: KeyDate[], room: number): { shown: KeyDate[]
   if (dates.length <= room) return { shown: dates, more: 0 };
   const lasts = (date: KeyDate) => day(date.to).diff(day(date.from), 'days') + 1;
   const rank = (date: KeyDate) =>
-    date.kind === 'life' || date.kind === 'holiday'
+    date.kind === 'life' || date.kind === 'holiday' || date.deadline
       ? 0
       : lasts(date) > 1
       ? 1

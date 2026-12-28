@@ -259,6 +259,7 @@ import { normalizeTodoProjects } from '~/util/todoProjects';
 import type { TodoProject } from '~/util/todoProjects';
 import { MANUAL_WORK_SERVER_KEY, normalizeManualWorkEntries } from '~/util/workDay';
 import type { ManualWorkEntry } from '~/util/workDay';
+import { UNIVERSITY_DATES } from '~/util/universityDates';
 
 // What the days of the year are coloured by.
 type Shade = 'events' | 'hours';
@@ -456,6 +457,7 @@ export default {
     days(): Record<string, OverviewDay> {
       return overviewDays(this.dates, {
         events: this.events,
+        university: UNIVERSITY_DATES,
         todos: this.todos,
         projects: this.projects,
         entries: this.shownFeed ? this.shownFeed.events : [],
@@ -504,7 +506,8 @@ export default {
       return overviewFilters(
         this.shownFeed ? this.shownFeed.calendars : [],
         this.imports,
-        this.events
+        this.events,
+        UNIVERSITY_DATES
       );
     },
     // The imported calendars and their colours, for the year's key.
