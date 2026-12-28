@@ -12,7 +12,6 @@ div.ovw-wrap
       :title="'Edit ' + band.title"
       @click="$emit('edit', band.ref)"
     )
-      span.ovw-band-kind {{ band.source }}
       span.ovw-band-title {{ band.title }}
   div.ovw
     section.ovw-day(v-for="column in columns" :key="column.date" :class="column.classes")
@@ -27,9 +26,8 @@ div.ovw-wrap
         span.ovw-number {{ column.number }}
         span.ovw-off(v-if="column.offLabel") {{ column.offLabel }}
       div.ovw-body
-        div.ovw-sums(v-if="column.planned || column.worked")
-          span.ovw-sum.ovw-sum--plan(v-if="column.planned") {{ column.planned }} planned
-          span.ovw-sum.ovw-sum--work(v-if="column.worked") {{ column.worked }} worked
+        div.ovw-sums(v-if="column.worked")
+          span.ovw-sum.ovw-sum--work {{ column.worked }} worked
         template(v-for="item in column.items")
           //- An own entry can be opened. (On a wide window its band above stands for it.)
           button.ovw-item.ovw-item--life(
@@ -41,7 +39,6 @@ div.ovw-wrap
             :title="'Edit ' + item.title"
             @click="$emit('edit', item.ref)"
           )
-            span.ovw-item-time {{ item.source }}
             span.ovw-item-title {{ item.title }}
             span.ovw-item-source(v-if="item.spanDays > 1") {{ item.time }}
           div.ovw-item(
@@ -82,22 +79,26 @@ div.ovw-wrap
             span.ovw-item-title {{ item.title }}
             span.ovw-item-source(v-if="item.source || item.location") {{ item.source || item.location }}
         p.ovw-empty(v-if="column.items.length === 0 && column.todos.length === 0") {{ column.emptyText }}
-        router-link.ovw-plan(
-          :to="{ path: '/time-blocking', query: { date: column.date } }"
-          :aria-label="column.planLabel + ': ' + column.long + ' in Time Blocking'"
+        //- A new own entry on this day: a word, a colour, a photo.
+        button.ovw-plan(
+          type="button"
+          :aria-label="'Add something to ' + column.long"
+          @click="$emit('add', column.date)"
         )
-          span.ovw-plan-text {{ column.planLabel }}
-          icon(name="chevron-right" scale="0.6")
+          icon(name="plus" scale="0.6")
+          span.ovw-plan-text Add
 </template>
 
 <script lang="ts">
 import 'vue-awesome/icons/check';
 import 'vue-awesome/icons/chevron-down';
 import 'vue-awesome/icons/chevron-right';
+import 'vue-awesome/icons/plus';
 import 'vue-awesome/icons/redo';
 import moment from 'moment';
 import type { PropType } from 'vue';
 import { durationLabel, lifeBands, OverviewDay, todosLabel } from '~/util/calendarOverview';
+import { lifeEventInk } from '~/util/lifeEvents';
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 // Over a photo, so that the entry's name stays readable.
@@ -125,13 +126,13 @@ export default {
           key: band.key,
           ref: band.ref,
           title: band.title,
-          source: band.source,
           from: band.from,
           to: band.to,
           photo,
           style: {
             gridColumn: `${band.from + 1} / ${band.to + 2}`,
             '--band-color': band.color,
+            '--band-ink': lifeEventInk(band.color),
             ...(photo ? { backgroundImage: `${PHOTO_SHADE}, url("${photo}")` } : null),
           },
         };
@@ -153,7 +154,6 @@ export default {
           number: value.date(),
           long: value.format('dddd, MMMM D'),
           offLabel,
-          planned: day && day.plannedMinutes > 0 ? durationLabel(day.plannedMinutes) : '',
           worked: worked > 0 ? durationLabel(worked) : '',
           items: (day ? day.items : [])
             .filter(item => item.kind !== 'todo')
@@ -164,7 +164,6 @@ export default {
           todos: (day ? day.items : []).filter(item => item.kind === 'todo'),
           todosTitle: todosLabel(day ? day.items : []),
           emptyText: offLabel || weekend ? 'Free' : date < this.today ? '' : 'Open',
-          planLabel: date < this.today ? 'Open day' : 'Plan day',
           classes: {
             'ovw-day--today': isToday,
             'ovw-day--selected': date === this.selected,
@@ -213,7 +212,7 @@ export default {
   background: linear-gradient(
     135deg,
     var(--band-color),
-    color-mix(in srgb, var(--band-color) 68%, #0f172a)
+    color-mix(in srgb, var(--band-color) 82%, #0f172a)
   );
   background-position: center;
   background-size: cover;
@@ -233,27 +232,20 @@ export default {
   transform: translateY(-1px);
 }
 
-.ovw-band-kind,
 .ovw-band-title {
   overflow: hidden;
-  color: #ffffff !important;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.55);
-  white-space: nowrap;
-}
-
-.ovw-band-kind {
-  font-size: 0.64rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  opacity: 0.92;
-  text-transform: uppercase;
-}
-
-.ovw-band-title {
+  color: var(--band-ink, #ffffff) !important;
   font-size: 0.98rem;
   font-weight: 800;
   line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// On a photo the name is light, with a shadow.
+.ovw-band--photo .ovw-band-title {
+  color: #ffffff !important;
+  text-shadow: 0 1px 3px rgba(15, 23, 42, 0.55);
 }
 
 .ovw-day {
@@ -362,10 +354,6 @@ export default {
   font-weight: 800;
 }
 
-.ovw-sum--plan {
-  color: var(--ov-plan-ink) !important;
-}
-
 .ovw-sum--work {
   color: var(--ov-work-ink) !important;
 }
@@ -395,12 +383,6 @@ export default {
   background: color-mix(in srgb, var(--item-color) 26%, var(--ov-tint-base));
   text-align: left;
   cursor: pointer;
-}
-
-.ovw-item--life .ovw-item-time {
-  color: var(--ov-ink) !important;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 // On a wide window the band above stands for it.
@@ -520,9 +502,13 @@ export default {
   text-align: center;
 }
 
-// To this day in Time Blocking, at the foot of the day.
+// A new entry on this day, at the foot of the day.
 .ovw-plan {
   display: flex;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   align-items: center;
   justify-content: center;
   gap: 0.25rem;

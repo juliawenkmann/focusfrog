@@ -40,7 +40,6 @@ div.ovm
         span.ovm-day-top
           span.ovm-day-number {{ cell.number }}
           span.ovm-day-off(v-if="cell.offLabel") {{ cell.offLabel }}
-          span.ovm-day-load(v-else-if="cell.load") {{ cell.load }}
         span.ovm-chips
           span.ovm-chip(
             v-for="item in cell.shown"
@@ -64,13 +63,8 @@ div.ovm
 import moment from 'moment';
 import type { PropType } from 'vue';
 import { minutesToTime } from '~/util/calendarBlocks';
-import {
-  durationLabel,
-  LifeBand,
-  lifeBands,
-  MonthWeek,
-  OverviewDay,
-} from '~/util/calendarOverview';
+import { LifeBand, lifeBands, MonthWeek, OverviewDay } from '~/util/calendarOverview';
+import { lifeEventInk } from '~/util/lifeEvents';
 
 // Over a photo, so that the day numbers and the entry's name stay readable.
 const PHOTO_SHADE =
@@ -123,6 +117,7 @@ export default {
               // The first column holds the week's number.
               gridColumn: `${band.from + 2} / ${band.to + 3}`,
               '--band-color': band.color,
+              '--band-ink': lifeEventInk(band.color),
               ...(band.photo ? { backgroundImage: `${PHOTO_SHADE}, url("${band.photo}")` } : null),
             },
           })),
@@ -181,12 +176,11 @@ export default {
         number: value.date(),
         isToday,
         offLabel: day ? day.feiertag || (day.holiday ? 'Holiday' : '') : '',
-        load: day && day.plannedMinutes > 0 ? durationLabel(day.plannedMinutes) : '',
         shown,
         more: count - shown.length,
         dots: items.slice(0, MAX_DOTS),
         label: `${value.format('dddd, MMMM D')}, ${
-          count === 0 ? 'nothing planned' : count === 1 ? '1 entry' : `${count} entries`
+          count === 0 ? 'nothing on it' : count === 1 ? '1 entry' : `${count} entries`
         }`,
         classes: {
           'ovm-day--outside': !inMonth,
@@ -300,7 +294,7 @@ export default {
   overflow: hidden;
   border-radius: 5px;
   background: var(--band-color);
-  color: #ffffff !important;
+  color: var(--band-ink, #ffffff) !important;
   font-size: 0.72rem;
   font-weight: 800;
   line-height: 1.35;
@@ -310,6 +304,7 @@ export default {
 
 .ovm-band--photo .ovm-band-title {
   background: rgba(15, 23, 42, 0.62);
+  color: #ffffff !important;
   backdrop-filter: blur(3px);
 }
 
@@ -386,8 +381,7 @@ export default {
 
 .ovm-day--outside .ovm-chips,
 .ovm-day--outside .ovm-dots,
-.ovm-day--outside .ovm-day-off,
-.ovm-day--outside .ovm-day-load {
+.ovm-day--outside .ovm-day-off {
   opacity: 0.55;
 }
 
@@ -397,27 +391,18 @@ export default {
   box-shadow: 0 4px 10px color-mix(in srgb, var(--ov-today) 35%, transparent);
 }
 
-.ovm-day-off,
-.ovm-day-load {
+.ovm-day-off {
   overflow: hidden;
+  color: var(--ov-off) !important;
   font-size: 0.68rem;
   font-weight: 750;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ovm-day-off {
-  color: var(--ov-off) !important;
-}
-
-.ovm-day-load {
-  color: var(--ov-muted) !important;
-}
-
 // On a photo: light words with a shadow.
 .ovm-day--photo .ovm-day-number,
 .ovm-day--photo .ovm-day-off,
-.ovm-day--photo .ovm-day-load,
 .ovm-day--photo .ovm-more {
   color: #ffffff !important;
   text-shadow: 0 1px 3px rgba(15, 23, 42, 0.75);
@@ -576,7 +561,6 @@ export default {
 
   .ovm-chips,
   .ovm-day-off,
-  .ovm-day-load,
   .ovm-band-title {
     display: none;
   }

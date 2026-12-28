@@ -1,18 +1,24 @@
 import {
+  DEFAULT_EVENT_COLOR,
+  EVENT_COLORS,
   isCalendarPhotoId,
   LifeEvent,
+  lifeEventColor,
   lifeEventDays,
+  lifeEventInk,
   lifeEventKind,
   lifeEventWhen,
   mergeLifeEvents,
   newCalendarPhotoId,
   normalizeLifeEvents,
+  restoreColors,
 } from '../../src/util/lifeEvents';
 
 const event = (id: string, from: string, to: string, extra = {}): LifeEvent => ({
   id,
   title: id,
   kind: 'holiday',
+  color: '',
   from,
   to,
   photoId: '',
@@ -70,5 +76,87 @@ describe('own calendar entries', () => {
     expect(lifeEventWhen(event('a', '2027-07-30', '2027-08-02'))).toBe('Jul 30 – Aug 2, 2027');
     expect(lifeEventKind('trip')).toMatchObject({ label: 'Day trip' });
     expect(lifeEventKind('whatever').value).toBe('event');
+  });
+});
+
+describe('an entry’s colour', () => {
+  test('is one of Google Calendar’s eleven, each with an ink that reads on it', () => {
+    expect(EVENT_COLORS.map(color => color.name)).toEqual([
+      'Tomato',
+      'Flamingo',
+      'Tangerine',
+      'Banana',
+      'Sage',
+      'Basil',
+      'Peacock',
+      'Blueberry',
+      'Lavender',
+      'Grape',
+      'Graphite',
+    ]);
+    expect(EVENT_COLORS.every(color => /^#[0-9a-f]{6}$/.test(color.value))).toBe(true);
+    expect(EVENT_COLORS.map(color => color.value)).toContain(DEFAULT_EVENT_COLOR);
+    expect(lifeEventInk('#f6bf26')).toBe('#1f2937');
+    expect(lifeEventInk('#3f51b5')).toBe('#ffffff');
+    expect(lifeEventInk('#123456')).toBe('#ffffff');
+  });
+
+  test('an entry from before colours keeps the colour of its kind', () => {
+    const [old, picked, odd] = normalizeLifeEvents([
+      { ...event('a', '2027-01-01', '2027-01-01'), color: undefined },
+      event('b', '2027-01-02', '2027-01-02', { color: '#8E24AA' }),
+      event('c', '2027-01-03', '2027-01-03', { kind: 'trip', color: 'purple' }),
+    ]);
+    expect(old.color).toBe('');
+    expect(lifeEventColor(old)).toBe('#0ea5e9');
+    expect(picked.color).toBe('#8e24aa');
+    expect(lifeEventColor(picked)).toBe('#8e24aa');
+    expect(odd.color).toBe('');
+    expect(lifeEventColor(odd)).toBe('#10b981');
+  });
+
+  test('what a later version adds to an entry is kept, in a fixed order', () => {
+    const [kept] = normalizeLifeEvents([
+      { zebra: 1, ...event('a', '2027-01-01', '2027-01-01'), place: 'Rome' },
+    ]);
+    expect(kept).toMatchObject({ place: 'Rome', zebra: 1 });
+    expect(Object.keys(kept)).toEqual([
+      'id',
+      'title',
+      'kind',
+      'color',
+      'from',
+      'to',
+      'photoId',
+      'notes',
+      'createdAt',
+      'updatedAt',
+      'place',
+      'zebra',
+    ]);
+  });
+
+  test('is put back when an older copy of the app saved the entry without it', () => {
+    const mine = [
+      event('same', '2027-01-01', '2027-01-01', { color: '#d50000' }),
+      event('changed since', '2027-01-02', '2027-01-02', { color: '#d50000' }),
+      event('never had one', '2027-01-03', '2027-01-03'),
+    ];
+    const cloud = [
+      event('same', '2027-01-01', '2027-01-01'),
+      event('changed since', '2027-01-02', '2027-01-02', {
+        updatedAt: '2026-12-29T08:00:00.000Z',
+      }),
+      event('never had one', '2027-01-03', '2027-01-03'),
+      event('new to this device', '2027-01-04', '2027-01-04', { color: '#039be5' }),
+    ];
+    expect(restoreColors(cloud, mine).map(each => each.color)).toEqual([
+      '#d50000',
+      '',
+      '',
+      '#039be5',
+    ]);
+    // Nothing to put back: the very same list.
+    expect(restoreColors(mine, mine)).toEqual(mine);
   });
 });

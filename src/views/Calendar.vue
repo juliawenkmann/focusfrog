@@ -8,7 +8,7 @@ div.ov-page(:class="'ov-page--' + mode")
       b-button.ov-add(
         size="sm"
         variant="primary"
-        title="Add a holiday, a day trip or an event (N)"
+        title="Add something to the calendar: a word, a colour, a photo (N)"
         @click="openEditor()"
       )
         icon(name="plus" scale="0.75")
@@ -115,6 +115,7 @@ div.ov-page(:class="'ov-page--' + mode")
         :today="todayKey"
         @select="select"
         @edit="openEditor"
+        @add="addOn"
         @todos-hidden="setTodosHidden"
       )
     //- The week shows everything on its days itself, and takes the whole width.
@@ -170,11 +171,11 @@ import {
   removeCalendarPhoto,
   uploadCalendarPhoto,
 } from '~/sync/calendarPhotos';
-import type { TimeBlock } from '~/util/calendarBlocks';
 import type { CalendarFeed } from '~/util/calendarEntries';
 import {
   calendarFilter,
   calendarTodos,
+  carryBirthdaysHidden,
   durationLabel,
   FILTER_TODOS,
   isOverviewMode,
@@ -193,7 +194,6 @@ import {
   OverviewStats,
   overviewTitle,
   rangeHolds,
-  readableBlocks,
   shiftAnchor,
   toggleFilter,
   weekLabel,
@@ -214,10 +214,10 @@ import {
 import {
   LIFE_EVENTS_KEY,
   LifeEvent,
-  LifeEventKind,
   mergeLifeEvents,
   newLifeEventId,
   normalizeLifeEvents,
+  restoreColors,
 } from '~/util/lifeEvents';
 import {
   creditedHolidays,
@@ -232,8 +232,8 @@ import { MANUAL_WORK_SERVER_KEY, normalizeManualWorkEntries } from '~/util/workD
 import type { ManualWorkEntry } from '~/util/workDay';
 
 // What the days of the year are coloured by.
-type Shade = 'events' | 'plans' | 'hours';
-const SHADES: Shade[] = ['events', 'plans', 'hours'];
+type Shade = 'events' | 'hours';
+const SHADES: Shade[] = ['events', 'hours'];
 
 const DATE_FORMAT = 'YYYY-MM-DD';
 const MODE_STORAGE_KEY = 'focusfrog.calendar.view';
@@ -242,9 +242,8 @@ const SHADE_STORAGE_KEY = 'focusfrog.calendar.shade';
 const HIDDEN_STORAGE_KEY = 'focusfrog.calendar.hidden';
 // Whether a day's todos are hidden ('1') or shown ('0'): the switch is with the day's list.
 const TODOS_HIDDEN_STORAGE_KEY = 'focusfrog.calendar.todosHidden';
-// Kept by Time Blocking and only read here: its copy of the blocks, and the calendars its
-// sidebar hides (this page starts with the same ones hidden).
-const TIME_BLOCK_STORAGE_KEY = 'focusfrog.timeBlocks.v1';
+// Kept by Time Blocking and only read here: the calendars its sidebar hides (this page
+// starts with the same ones hidden).
 const HIDDEN_CALENDARS_STORAGE_KEY = 'focusfrog.timeBlocks.hiddenCalendars';
 // This device's copy of the own entries, and whether it holds changes that neither the cloud
 // nor FocusFrog's server took (signed out on the hosted site): they are then kept, not
@@ -253,9 +252,13 @@ const LIFE_EVENTS_STORAGE_KEY = 'focusfrog.lifeEvents.v1';
 const LIFE_EVENTS_UNSENT_KEY = 'focusfrog.lifeEvents.unsent';
 // Below this the calendar is not stretched to the window's edge (the page scrolls).
 const MIN_FIT_HEIGHT = 380;
-// The Mac's calendar entries are asked for around the days in view, and again now and then.
-const FEED_MARGIN_DAYS = 45;
+// The Mac's calendar entries are asked for whole (it reads two years back and ahead), and
+// again now and then: what comes back every year, a birthday, can only be seen across years.
+const FEED_REACH_DAYS = 800;
 const FEED_REFRESH_MS = 5 * 60 * 1000;
+// A colour that an older copy of the app dropped is put back at most this often, so that two
+// open copies cannot write against each other without end.
+const RESTORE_EVERY_MS = 60 * 1000;
 
 const today = () => moment().format(DATE_FORMAT);
 
@@ -298,7 +301,8 @@ const isNarrow = () => window.matchMedia('(max-width: 991.98px)').matches;
 interface EventDraft {
   id: string;
   title: string;
-  kind: LifeEventKind;
+  // '' keeps the colour of an entry from before colours.
+  color: string;
   from: string;
   to: string;
   notes: string;
@@ -319,10 +323,11 @@ function initialShade(): Shade {
 }
 
 // The saved filters; the first time, the calendars Time Blocking hides. Todos used to have
-// a switch among them: theirs is now with the day's list (initialTodosHidden).
+// a switch among them (theirs is now with the day's list, see initialTodosHidden), and so
+// had time blocks, which are no longer on this page.
 function initialHidden(): string[] {
   if (readPreference(HIDDEN_STORAGE_KEY) !== null) {
-    return savedIds(HIDDEN_STORAGE_KEY).filter(key => key !== FILTER_TODOS);
+    return savedIds(HIDDEN_STORAGE_KEY).filter(key => key !== FILTER_TODOS && key !== 'blocks');
   }
   return savedIds(HIDDEN_CALENDARS_STORAGE_KEY).map(calendarFilter);
 }
@@ -350,8 +355,7 @@ export default {
       selected: today(),
       todayKey: today(),
       todayTimer: 0,
-      // Everything below is only read here: Time Blocking, Todos and Hours keep it.
-      blocks: [] as TimeBlock[],
+      // Everything below is only read here: Todos and Hours keep it.
       todos: [] as OverviewTodo[],
       projects: [] as TodoProject[],
       daySums: {} as Record<string, DaySum>,
@@ -366,9 +370,9 @@ export default {
       editorError: '',
       saving: false,
       canPhoto: false,
-      // The Mac's calendar entries (null: none here, as on a phone) and the days asked for.
+      lastRestore: 0,
+      // The Mac's calendar entries (null: none here, as on a phone).
       feed: null as CalendarFeed | null,
-      feedRange: null as { from: string; to: string } | null,
       feedRequest: 0,
       feedTimer: 0,
       // What the filters hide, and whether the days' todos are hidden.
@@ -406,7 +410,6 @@ export default {
     days(): Record<string, OverviewDay> {
       return overviewDays(this.dates, {
         events: this.events,
-        blocks: this.blocks,
         todos: this.todos,
         projects: this.projects,
         entries: this.feed ? this.feed.events : [],
@@ -480,17 +483,15 @@ export default {
         (total, each) => total + (this.worked[each.date] || 0),
         0
       );
-      // What is there to say about these days: days off and entries first, plans for the days
-      // to come, and what was done on the days gone by. Nothing is said about what is not there.
+      // What is there to say about these days: own entries, birthdays and days off first, then
+      // what is due and what was done. Nothing is said about what is not there.
       const count = (n: number, one: string, many: string, tone: string) =>
         n > 0 ? [{ label: n === 1 ? one : many, value: String(n), tone }] : [];
       const tiles = [
         ...count(stats.own, 'Own entry', 'Own entries', 'life'),
+        ...count(stats.birthdays, 'Birthday', 'Birthdays', 'birthday'),
         ...count(stats.daysOff, 'Day off', 'Days off', 'off'),
         ...count(stats.events, 'Calendar entry', 'Calendar entries', 'event'),
-        ...(stats.plannedMinutes > 0
-          ? [{ label: 'Planned', value: totalLabel(stats.plannedMinutes), tone: 'plan' }]
-          : []),
         ...count(stats.todos, 'Todo due', 'Todos due', 'todo'),
         ...count(stats.done, 'Todo done', 'Todos done', 'todo'),
         ...(workedTotal > 0
@@ -554,9 +555,6 @@ export default {
     },
   },
   watch: {
-    dates() {
-      void this.loadFeed();
-    },
     photoIds(ids: string[]) {
       loadCalendarPhotos(ids);
     },
@@ -565,13 +563,7 @@ export default {
     // What the old switch above the calendar said is kept, once, as the new switch's choice.
     if (readPreference(TODOS_HIDDEN_STORAGE_KEY) === null) this.setTodosHidden(this.todosHidden);
     void this.loadSources();
-    for (const key of [
-      'timeBlocks',
-      'todos',
-      'todoProjects',
-      DAY_SUMS_KEY,
-      MANUAL_WORK_SERVER_KEY,
-    ] as const) {
+    for (const key of ['todos', 'todoProjects', DAY_SUMS_KEY, MANUAL_WORK_SERVER_KEY] as const) {
       this.$once(
         'hook:beforeDestroy',
         onStoredValueChange(key, () => void this.loadSources())
@@ -583,8 +575,8 @@ export default {
       // Added or changed on another device (or the first copy after signing in).
       onStoredValueChange(LIFE_EVENTS_KEY, value => this.applyEvents(value, true))
     );
-    void this.loadFeed(true);
-    this.feedTimer = window.setInterval(() => void this.loadFeed(true), FEED_REFRESH_MS);
+    void this.loadFeed();
+    this.feedTimer = window.setInterval(() => void this.loadFeed(), FEED_REFRESH_MS);
     this.todayTimer = window.setInterval(() => {
       this.todayKey = today();
     }, 60 * 1000);
@@ -607,18 +599,12 @@ export default {
   },
   methods: {
     async loadSources() {
-      const [blocks, todos, projects, daySums, manualWork] = await Promise.all([
-        peekStoredValue('timeBlocks'),
+      const [todos, projects, daySums, manualWork] = await Promise.all([
         peekStoredValue('todos'),
         peekStoredValue('todoProjects'),
         peekStoredValue(DAY_SUMS_KEY),
         peekStoredValue(MANUAL_WORK_SERVER_KEY),
       ]);
-      // Without the cloud or FocusFrog's server, Time Blocking's own copy is all there is.
-      const stored = Array.isArray(blocks.value) && blocks.value.length > 0;
-      this.blocks = readableBlocks(
-        blocks.fromCloud || stored ? blocks.value : savedList(TIME_BLOCK_STORAGE_KEY)
-      );
       this.todos = calendarTodos(todos.value);
       this.projects = normalizeTodoProjects(projects.value);
       this.daySums = currentDaySums(daySums.value);
@@ -633,17 +619,33 @@ export default {
     // come back. Without the cloud, or while this device holds changes nothing took, the two
     // are put together and nothing is dropped.
     applyEvents(value: unknown, fromCloud: boolean) {
-      const stored = normalizeLifeEvents(value);
+      const local = normalizeLifeEvents(savedList(LIFE_EVENTS_STORAGE_KEY));
+      const read = normalizeLifeEvents(value);
+      // A copy of the app from before colours (a phone that has not updated yet) saves the
+      // entries back without them: what this device still knows is put back.
+      const stored = fromCloud ? restoreColors(read, local) : read;
+      const restored = !sameEvents(stored, read);
       const unsent = readPreference(LIFE_EVENTS_UNSENT_KEY) === '1';
-      const events =
-        fromCloud && !unsent
-          ? stored
-          : mergeLifeEvents(normalizeLifeEvents(savedList(LIFE_EVENTS_STORAGE_KEY)), stored);
+      const events = fromCloud && !unsent ? stored : mergeLifeEvents(local, stored);
       if (!sameEvents(events, this.events)) this.events = events;
-      // On the Mac the server keeps a copy of what the cloud has; and what only this device
-      // had is sent now.
-      if (fromCloud || !sameEvents(events, stored)) void this.saveEvents();
-      else writePreference(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(events));
+      writePreference(LIFE_EVENTS_STORAGE_KEY, JSON.stringify(events));
+      if (sameEvents(events, read)) {
+        // Nothing to add to what was read. On the Mac, FocusFrog's server keeps a copy of what
+        // the cloud has: handed on exactly as it came, which the cloud is not sent again.
+        if (fromCloud) {
+          void saveStoredValue(LIFE_EVENTS_KEY, value);
+          writePreference(LIFE_EVENTS_UNSENT_KEY, '');
+          this.deviceOnly = false;
+        }
+        return;
+      }
+      // Only colours were put back: not more than once in a while (see RESTORE_EVERY_MS).
+      if (restored && sameEvents(events, stored)) {
+        if (Date.now() - this.lastRestore < RESTORE_EVERY_MS) return;
+        this.lastRestore = Date.now();
+      }
+      // What only this device had is sent now.
+      void this.saveEvents();
     },
     // Resolves to whether the cloud or FocusFrog's server took the entries.
     async saveEvents(): Promise<boolean> {
@@ -652,6 +654,11 @@ export default {
       writePreference(LIFE_EVENTS_UNSENT_KEY, kept ? '' : '1');
       this.deviceOnly = !kept && this.events.length > 0;
       return kept;
+    },
+    // From a day of the week: a new entry on that day.
+    addOn(date: string) {
+      this.selected = date;
+      this.openEditor();
     },
     // Opens the form: for the entry with this id, or for a new one on the picked day.
     openEditor(id = '') {
@@ -676,9 +683,12 @@ export default {
         else if (draft.removePhoto) photoId = '';
         const now = new Date().toISOString();
         const event: LifeEvent = {
+          // Whatever else the entry holds stays with it.
+          ...(known || {}),
           id: known ? known.id : newLifeEventId(),
           title: draft.title,
-          kind: draft.kind,
+          kind: known ? known.kind : 'event',
+          color: draft.color,
           from: draft.from,
           to: draft.to,
           photoId,
@@ -715,34 +725,30 @@ export default {
         this.saving = false;
       }
     },
-    // Asked for when the page opens, now and then, when the window comes back, and when the
-    // days in view leave what was asked for.
-    async loadFeed(force = false) {
+    // Asked for when the page opens, now and then, and when the window comes back.
+    async loadFeed() {
       if (!calendarFeedSource()) return;
-      const dates = this.dates as string[];
-      const first = dates[0];
-      const last = dates[dates.length - 1];
-      const range = this.feedRange as { from: string; to: string } | null;
-      if (!force && range && range.from <= first && last <= range.to) return;
-      const from = addDays(first, -FEED_MARGIN_DAYS);
-      const to = addDays(last, FEED_MARGIN_DAYS);
       const request = ++this.feedRequest;
-      const feed = await fetchCalendarFeed(from, to);
+      const feed = await fetchCalendarFeed(
+        addDays(this.todayKey, -FEED_REACH_DAYS),
+        addDays(this.todayKey, FEED_REACH_DAYS)
+      );
       // A newer request is on its way, or the server was not reached: the last entries stay.
       if (request !== this.feedRequest || !feed) return;
       this.feed = feed;
-      this.feedRange = { from, to };
-      // A calendar that is gone from the Mac needs no hidden switch any more.
-      const known = knownHidden(this.hidden, this.filters, feed.status === 'granted');
-      if (known.length !== this.hidden.length) this.setHidden(known);
-      // The view may have moved on while this was asked for (a refresh for the month, then a
-      // switch to the year): what is in view now is asked for if this does not cover it.
-      void this.loadFeed();
+      // A calendar that is gone from the Mac needs no hidden switch any more, and the
+      // calendars of birthdays share one now.
+      const known = knownHidden(
+        carryBirthdaysHidden(this.hidden, feed.calendars),
+        this.filters,
+        feed.status === 'granted'
+      );
+      if (JSON.stringify(known) !== JSON.stringify(this.hidden)) this.setHidden(known);
     },
     refresh() {
       this.todayKey = today();
       void this.loadSources();
-      void this.loadFeed(true);
+      void this.loadFeed();
       // A photo that could not be read before (offline, not signed in yet) is asked for again.
       loadCalendarPhotos(this.photoIds);
     },
@@ -877,17 +883,12 @@ export default {
   --ov-off: #b45309;
   --ov-off-soft: rgba(245, 158, 11, 0.14);
   --ov-todo: #7c3aed;
-  // The owner's own entries (the Holiday's colour, see util/lifeEvents.ts).
-  --ov-life: #0ea5e9;
+  // The owner's own entries (each has its own colour; this one stands for them all).
+  --ov-life: #039be5;
+  --ov-birthday: #8e24aa;
   // Text on the accent colour.
   --ov-accent-on: #ffffff;
-  // Time that is planned is blue, time that was worked green (as on the Hours page).
-  --ov-plan: #2563eb;
-  --ov-plan-ink: #1d4ed8;
-  --ov-plan-1: #dbeafe;
-  --ov-plan-2: #93c5fd;
-  --ov-plan-3: #2563eb;
-  --ov-plan-4: #1e3a8a;
+  // Time that was worked is green (as on the Hours page).
   --ov-work: #059669;
   --ov-work-ink: #047857;
   --ov-work-1: #d1fae5;
@@ -945,12 +946,7 @@ html[data-dashboard-theme='contrast'] .ov-page {
   --ov-off: #fbbf24;
   --ov-off-soft: rgba(245, 158, 11, 0.18);
   --ov-todo: #c4b5fd;
-  --ov-plan: #60a5fa;
-  --ov-plan-ink: #93c5fd;
-  --ov-plan-1: #1a2947;
-  --ov-plan-2: #23407a;
-  --ov-plan-3: #2f64bc;
-  --ov-plan-4: #60a5fa;
+  --ov-birthday: #ce93d8;
   --ov-work: #34d399;
   --ov-work-ink: #6ee7b7;
   --ov-work-1: #12302b;
@@ -1061,8 +1057,8 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
   content: '';
 }
 
-.ov-stat--plan {
-  --stat-color: var(--ov-plan);
+.ov-stat--birthday {
+  --stat-color: var(--ov-birthday);
 }
 
 .ov-stat--work {

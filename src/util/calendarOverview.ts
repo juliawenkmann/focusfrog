@@ -1,28 +1,19 @@
 // The Calendar page: a year, a month or a week at a glance. What is on a day comes from the
-// owner's own entries (holidays, day trips), the Mac's calendars, Feiertage and holidays,
-// the time blocks, and the todos. Days gone by show
-// what was done (the todos finished that day), not what was planned; days to come show the
-// plans. The page only reads them. Pure functions, so the rules can be tested on their own.
+// owner's own entries (a word, a colour, a photo), the Mac's calendars with their birthdays,
+// Feiertage and holidays, and the todos. Days gone by show what was done (the todos finished
+// that day); days to come show what is due. Time blocks are not here: they are Time
+// Blocking's. The page only reads all this. Pure functions, so the rules can be tested on
+// their own.
 import moment from 'moment';
-import {
-  endTimeToMinutes,
-  isRepeating,
-  isValidDate,
-  minutesToTime,
-  occursOn,
-  REPEAT_RULES,
-  TimeBlock,
-  timeToMinutes,
-} from '~/util/calendarBlocks';
+import { minutesToTime, timeToMinutes } from '~/util/calendarBlocks';
 import {
   allDayEntriesOn,
   CalendarEntry,
   CalendarInfo,
   timedCalendarOccurrences,
 } from '~/util/calendarEntries';
-import { LifeEvent, lifeEventKind } from '~/util/lifeEvents';
+import { LifeEvent, lifeEventColor } from '~/util/lifeEvents';
 import { feiertage } from '~/util/timeOff';
-import { blockProjectId } from '~/util/todoPlanning';
 import { INBOX_PROJECT_COLOR, TodoProject } from '~/util/todoProjects';
 
 export type OverviewMode = 'year' | 'month' | 'week';
@@ -141,28 +132,6 @@ export function weekLabel(anchor: string): string {
 
 /* What is on a day */
 
-// The stored time blocks that can be shown. This page never saves them, so a block it cannot
-// read is left out, not repaired (Time Blocking does that).
-export function readableBlocks(value: unknown): TimeBlock[] {
-  return (Array.isArray(value) ? value : [])
-    .filter(
-      block =>
-        block &&
-        typeof block.id === 'string' &&
-        isValidDate(block.date) &&
-        Number.isFinite(timeToMinutes(block.start)) &&
-        endTimeToMinutes(block.end) > timeToMinutes(block.start)
-    )
-    .map(block => ({
-      ...block,
-      title: typeof block.title === 'string' ? block.title : '',
-      repeat: REPEAT_RULES.includes(block.repeat) ? block.repeat : 'none',
-      repeatDays: Array.isArray(block.repeatDays) ? block.repeatDays : [],
-      repeatUntil: isValidDate(block.repeatUntil) ? block.repeatUntil : '',
-      skipDates: Array.isArray(block.skipDates) ? block.skipDates : [],
-    }));
-}
-
 // The fields of a todo the calendar needs (todos are kept by the Todos page).
 export interface OverviewTodo {
   id: string;
@@ -199,7 +168,7 @@ export function calendarTodos(value: unknown): OverviewTodo[] {
 }
 
 // life: one of the owner's own entries (util/lifeEvents.ts).
-export type OverviewItemKind = 'life' | 'block' | 'calendar' | 'todo';
+export type OverviewItemKind = 'life' | 'calendar' | 'todo';
 
 export interface OverviewItem {
   key: string;
@@ -212,11 +181,13 @@ export interface OverviewItem {
   endMinute: number;
   // "09:00–10:30", "All day", "Due 14:00", "Due".
   time: string;
-  // The project or calendar it belongs to, and the place.
+  // The project or calendar it belongs to ("Birthday" for a birthday), and the place.
   source: string;
   location: string;
   repeating: boolean;
-  // The block, calendar entry or todo this is (the same on each of its days).
+  // A calendar entry that is a birthday (see birthdayItems).
+  birthday: boolean;
+  // The own entry, calendar entry or todo this is (the same on each of its days).
   ref: string;
   // What shows or hides it (see overviewFilters).
   filter: string;
@@ -232,8 +203,6 @@ export interface OverviewDay {
   date: string;
   // All day first, then by start time.
   items: OverviewItem[];
-  // Time blocked on this day, in minutes (nothing on days gone by).
-  plannedMinutes: number;
   feiertag: string;
   holiday: boolean;
 }
@@ -241,9 +210,10 @@ export interface OverviewDay {
 export interface OverviewSources {
   // The owner's own entries.
   events: LifeEvent[];
-  blocks: TimeBlock[];
   todos: OverviewTodo[];
   projects: TodoProject[];
+  // The Mac's calendar entries: all of them, not only those of the days asked for, so that
+  // an entry can be seen to come back every year.
   entries: CalendarEntry[];
   calendars: CalendarInfo[];
   // What the page's filters hide: the keys of overviewFilters.
@@ -258,12 +228,73 @@ export interface OverviewSources {
 /* Filters: what the page shows */
 
 export const FILTER_LIFE = 'life';
-export const FILTER_BLOCKS = 'blocks';
+// Birthdays, from whichever calendar (see birthdayItems).
+export const FILTER_BIRTHDAYS = 'birthdays';
 // Todos have no switch above the calendar: theirs is with the day's own list (withoutTodos).
 export const FILTER_TODOS = 'todos';
 // Feiertage and holidays.
 export const FILTER_DAYS_OFF = 'daysOff';
 export const calendarFilter = (calendarId: string) => `calendar:${calendarId}`;
+
+/* The Mac's calendars: birthdays, and calendars that stay off this page */
+
+export const BIRTHDAY_COLOR = '#8e24aa';
+
+// Calendars the owner keeps off this page altogether: no entries, no switch. Named by title
+// and account, since a calendar's id differs from Mac to Mac. Their birthdays still show.
+const LEFT_OUT_CALENDARS = [
+  { title: 'Arbeit', source: 'iCloud' },
+  { title: 'Privat', source: 'iCloud' },
+];
+
+const sameText = (a: string, b: string) =>
+  a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+export const isLeftOutCalendar = (calendar: CalendarInfo) =>
+  LEFT_OUT_CALENDARS.some(
+    each => sameText(each.title, calendar.title) && sameText(each.source, calendar.source)
+  );
+
+// A calendar of birthdays: the Mac's own (from Contacts), or an account's "Geburtstage".
+export const isBirthdayCalendar = (calendar: CalendarInfo) =>
+  /birthday|geburtstag/i.test(calendar.title);
+
+// A calendar of public holidays: subscribed to, or named so. Its entries come back every
+// year too, and are no birthdays.
+const isHolidayCalendar = (calendar: CalendarInfo) =>
+  /feiertag|holiday|ferien/i.test(calendar.title) || /subscri|abonn/i.test(calendar.source);
+
+// What all the times a repeating entry happens have in common: the Mac's helper names each
+// "<item>@<start>".
+export const calendarItemId = (entry: Pick<CalendarEntry, 'id'>) => entry.id.split('@')[0];
+
+// The entries that are birthdays, by calendarItemId: those of a birthday calendar, and every
+// all-day entry of a single day that comes back each year on the same date ("Ada", every
+// 14 March, in a calendar of one's own). Seen only across years, so `entries` has to be all
+// the Mac has read, not one month of it.
+export function birthdayItems(entries: CalendarEntry[], calendars: CalendarInfo[]): Set<string> {
+  const byId = new Map(calendars.map(calendar => [calendar.id, calendar]));
+  const birthdays = new Set<string>();
+  const dates = new Map<string, string[]>();
+  entries.forEach(entry => {
+    const calendar = byId.get(entry.calendarId);
+    if (calendar && isBirthdayCalendar(calendar)) birthdays.add(calendarItemId(entry));
+    else if (entry.allDay && !(calendar && isHolidayCalendar(calendar))) {
+      const oneDay = day(entry.end).diff(day(entry.start), 'days') === 1;
+      const item = calendarItemId(entry);
+      // An item with a longer time among its times is no birthday: '' spoils its dates.
+      dates.set(item, [...(dates.get(item) || []), oneDay ? entry.start : '']);
+    }
+  });
+  dates.forEach((starts, item) => {
+    const years = new Set(starts.map(start => start.slice(0, 4)));
+    const sameDate = new Set(starts.map(start => start.slice(5))).size === 1;
+    if (starts.length > 1 && sameDate && years.size === starts.length && !years.has('')) {
+      birthdays.add(item);
+    }
+  });
+  return birthdays;
+}
 
 export interface OverviewFilter {
   key: string;
@@ -273,22 +304,35 @@ export interface OverviewFilter {
   hint: string;
 }
 
-// The switches above the calendar: own entries, time blocks, days off, and one for
-// each of the Mac's calendars (so birthdays can be hidden, or shown alone). Two calendars with the
-// same name are told apart by where they come from.
+// The switches above the calendar: own entries, birthdays (where the Mac's calendars are
+// read), days off, and one for each of the Mac's other calendars. The calendars of birthdays
+// are behind the one Birthdays switch, and those kept off this page have none. Two calendars
+// with the same name are told apart by where they come from.
 export function overviewFilters(calendars: CalendarInfo[]): OverviewFilter[] {
+  const shown = calendars.filter(
+    calendar => !isBirthdayCalendar(calendar) && !isLeftOutCalendar(calendar)
+  );
   const titles = new Map<string, number>();
-  calendars.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
+  shown.forEach(calendar => titles.set(calendar.title, (titles.get(calendar.title) || 0) + 1));
   return [
     {
       key: FILTER_LIFE,
-      label: 'Holidays and trips',
-      color: '#0ea5e9',
+      label: 'Your entries',
+      color: '#039be5',
       hint: 'What you added here yourself',
     },
-    { key: FILTER_BLOCKS, label: 'Time blocks', color: '#2563eb', hint: 'From Time Blocking' },
+    ...(calendars.length > 0
+      ? [
+          {
+            key: FILTER_BIRTHDAYS,
+            label: 'Birthdays',
+            color: BIRTHDAY_COLOR,
+            hint: 'From your calendars: birthdays, and what comes back every year',
+          },
+        ]
+      : []),
     { key: FILTER_DAYS_OFF, label: 'Days off', color: '#d97706', hint: 'Feiertage and holidays' },
-    ...calendars.map(calendar => ({
+    ...shown.map(calendar => ({
       key: calendarFilter(calendar.id),
       label:
         (titles.get(calendar.title) || 0) > 1 && calendar.source
@@ -313,10 +357,24 @@ export function onlyFilter(hidden: string[], key: string, filters: OverviewFilte
 }
 
 // The saved choice, without switches that no longer exist (a calendar that was removed).
-// While the Mac's calendars are not known yet, their keys are kept.
+// While the Mac's calendars are not known yet, their keys are kept, and so is the choice for
+// the birthdays.
 export function knownHidden(hidden: string[], filters: OverviewFilter[], calendarsKnown: boolean) {
   const keys = new Set(filters.map(filter => filter.key));
-  return hidden.filter(key => keys.has(key) || (!calendarsKnown && key.startsWith('calendar:')));
+  return hidden.filter(
+    key =>
+      keys.has(key) ||
+      (!calendarsKnown && (key.startsWith('calendar:') || key === FILTER_BIRTHDAYS))
+  );
+}
+
+// A calendar of birthdays used to have a switch of its own: hidden then, the birthdays stay
+// hidden now.
+export function carryBirthdaysHidden(hidden: string[], calendars: CalendarInfo[]): string[] {
+  const old = calendars.filter(isBirthdayCalendar).map(calendar => calendarFilter(calendar.id));
+  return !hidden.includes(FILTER_BIRTHDAYS) && old.some(key => hidden.includes(key))
+    ? [...hidden, FILTER_BIRTHDAYS]
+    : hidden;
 }
 
 const range = (start: number, end: number) => `${minutesToTime(start)}–${minutesToTime(end)}`;
@@ -344,7 +402,6 @@ export function overviewDays(
     days[date] = {
       date,
       items: [],
-      plannedMinutes: 0,
       feiertag: (daysOff && feiertage(Number(date.slice(0, 4)))[date]) || '',
       holiday: daysOff && sources.holidays.has(date),
     };
@@ -352,7 +409,6 @@ export function overviewDays(
 
   // The owner's own entries, on each of their days.
   (hidden.has(FILTER_LIFE) ? [] : sources.events).forEach(event => {
-    const kind = lifeEventKind(event.kind);
     const spanDays = day(event.to).diff(day(event.from), 'days') + 1;
     dates.forEach(date => {
       if (date < event.from || date > event.to) return;
@@ -360,7 +416,7 @@ export function overviewDays(
         key: `life:${event.id}@${date}`,
         kind: 'life',
         title: event.title,
-        color: kind.color,
+        color: lifeEventColor(event),
         allDay: true,
         startMinute: -1,
         endMinute: -1,
@@ -368,9 +424,10 @@ export function overviewDays(
           spanDays === 1
             ? 'All day'
             : `Day ${day(date).diff(day(event.from), 'days') + 1} of ${spanDays}`,
-        source: kind.label,
+        source: '',
         location: '',
         repeating: false,
+        birthday: false,
         ref: event.id,
         filter: FILTER_LIFE,
         spanDays,
@@ -381,66 +438,47 @@ export function overviewDays(
   });
 
   const projects = new Map(sources.projects.map(project => [project.id, project]));
-  const projectIds = new Set(projects.keys());
-  const todosById: Record<string, OverviewTodo> = {};
-  sources.todos.forEach(todo => {
-    todosById[todo.id] = todo;
-  });
 
-  // Blocks: one that does not repeat is on its own day; a series is asked day by day.
-  (hidden.has(FILTER_BLOCKS) ? [] : sources.blocks).forEach(block => {
-    const project = projects.get(blockProjectId(block, todosById, projectIds));
-    const startMinute = timeToMinutes(block.start);
-    const endMinute = endTimeToMinutes(block.end);
-    (isRepeating(block) ? dates : [block.date]).forEach(date => {
-      const target = days[date];
-      // A plan: not shown on days gone by.
-      if (!target || date < sources.todayKey || !occursOn(block, date)) return;
-      target.plannedMinutes += Math.max(0, endMinute - startMinute);
-      target.items.push({
-        key: `block:${block.id}@${date}`,
-        kind: 'block',
-        title: block.title || 'Block',
-        color: project ? project.color : INBOX_PROJECT_COLOR,
-        allDay: false,
-        startMinute,
-        endMinute,
-        time: range(startMinute, endMinute),
-        source: project ? project.name : '',
-        location: '',
-        repeating: isRepeating(block),
-        ref: block.id,
-        filter: FILTER_BLOCKS,
-        spanDays: 1,
-        done: false,
-        photoId: '',
-      });
-    });
-  });
-
-  // The Mac's calendars.
+  // The Mac's calendars. A birthday is shown as one, whatever calendar it is in; the rest of
+  // a calendar that is kept off this page is not shown.
   const calendars = new Map(sources.calendars.map(calendar => [calendar.id, calendar]));
-  const entries = sources.entries.filter(entry => !hidden.has(calendarFilter(entry.calendarId)));
+  const birthdays = birthdayItems(sources.entries, sources.calendars);
+  const isBirthday = (entry: CalendarEntry) => birthdays.has(calendarItemId(entry));
+  const leftOut = new Set(sources.calendars.filter(isLeftOutCalendar).map(each => each.id));
+  const firstDate = dates[0] || '';
+  const afterLast = dates.length
+    ? day(dates[dates.length - 1])
+        .add(1, 'day')
+        .format(DATE)
+    : '';
+  const entries = sources.entries.filter(entry => {
+    // All of the Mac's entries are here: those of other days are set aside first.
+    if (entry.allDay && (entry.start >= afterLast || entry.end <= firstDate)) return false;
+    if (isBirthday(entry)) return !hidden.has(FILTER_BIRTHDAYS);
+    return !leftOut.has(entry.calendarId) && !hidden.has(calendarFilter(entry.calendarId));
+  });
   const calendarItem = (entry: CalendarEntry, date: string, start: number, end: number) => {
     const calendar = calendars.get(entry.calendarId);
+    const birthday = isBirthday(entry);
     const allDay = start < 0;
     days[date].items.push({
       ref: entry.id,
-      filter: calendarFilter(entry.calendarId),
+      filter: birthday ? FILTER_BIRTHDAYS : calendarFilter(entry.calendarId),
       spanDays: entry.allDay ? Math.max(1, day(entry.end).diff(day(entry.start), 'days')) : 1,
       done: false,
       photoId: '',
       key: `calendar:${entry.id}@${date}`,
       kind: 'calendar',
-      title: entry.title || 'Busy',
-      color: calendar ? calendar.color : '#64748b',
+      title: entry.title || (birthday ? 'Birthday' : 'Busy'),
+      color: birthday ? BIRTHDAY_COLOR : calendar ? calendar.color : '#64748b',
       allDay,
       startMinute: start,
       endMinute: end,
       time: allDay ? 'All day' : range(start, end),
-      source: calendar ? calendar.title : '',
+      source: birthday ? 'Birthday' : calendar ? calendar.title : '',
       location: entry.location,
       repeating: false,
+      birthday,
     });
   };
   timedCalendarOccurrences(entries, dates).forEach(occurrence =>
@@ -465,6 +503,7 @@ export function overviewDays(
       source: project ? project.name : '',
       location: '',
       repeating: todo.repeats,
+      birthday: false,
       ref: todo.id,
       filter: FILTER_TODOS,
       spanDays: 1,
@@ -555,8 +594,6 @@ export interface LifeBand {
   // The entry's id.
   ref: string;
   title: string;
-  // Its kind: Holiday, Day trip, Event.
-  source: string;
   color: string;
   photoId: string;
   // The places of its first and last day in the row (from 0), both included.
@@ -579,7 +616,6 @@ export function lifeBands(dates: string[], days: Record<string, OverviewDay>): L
         key: `${longest.ref}@${date}`,
         ref: longest.ref,
         title: longest.title,
-        source: longest.source,
         color: longest.color,
         photoId: longest.photoId,
         from: index,
@@ -708,10 +744,10 @@ export function keyDateDays(date: Pick<KeyDate, 'from' | 'to'>): string {
 /* The numbers above the calendar, and the shading of the year */
 
 export interface OverviewStats {
-  plannedMinutes: number;
-  blocks: number;
-  // Own entries (each once, however long), and entries of the Mac's calendars.
+  // Own entries (each once, however long), birthdays, and the other entries of the Mac's
+  // calendars.
   own: number;
+  birthdays: number;
   events: number;
   // Todos due, and todos done.
   todos: number;
@@ -722,9 +758,8 @@ export interface OverviewStats {
 
 export function overviewStats(days: OverviewDay[]): OverviewStats {
   const stats: OverviewStats = {
-    plannedMinutes: 0,
-    blocks: 0,
     own: 0,
+    birthdays: 0,
     events: 0,
     todos: 0,
     done: 0,
@@ -733,10 +768,9 @@ export function overviewStats(days: OverviewDay[]): OverviewStats {
   const todos = new Set<string>();
   const own = new Set<string>();
   days.forEach(each => {
-    stats.plannedMinutes += each.plannedMinutes;
     each.items.forEach(item => {
       if (item.kind === 'life') own.add(item.ref);
-      else if (item.kind === 'block') stats.blocks += 1;
+      else if (item.birthday) stats.birthdays += 1;
       else if (item.kind === 'calendar') stats.events += 1;
       else if (item.done) stats.done += 1;
       else todos.add(item.key);

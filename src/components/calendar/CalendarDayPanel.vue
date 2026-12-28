@@ -1,5 +1,5 @@
 <template lang="pug">
-//- The picked day: everything on it, and the way to Time Blocking to plan it.
+//- The picked day: everything on it, and the way to add something to it.
 section.ovd(aria-live="polite" :aria-label="longDate")
   div.ovd-head
     span.ovd-number(:class="{ 'ovd-number--today': isToday }") {{ dayNumber }}
@@ -9,11 +9,8 @@ section.ovd(aria-live="polite" :aria-label="longDate")
   div.ovd-badges(v-if="badges.length > 0")
     span.ovd-badge(v-for="badge in badges" :key="badge.text" :class="'ovd-badge--' + badge.tone") {{ badge.text }}
 
-  div.ovd-tiles(v-if="day.plannedMinutes > 0 || worked > 0")
-    div.ovd-tile.ovd-tile--plan(v-if="day.plannedMinutes > 0")
-      span.ovd-tile-value {{ duration(day.plannedMinutes) }}
-      span.ovd-tile-label Planned
-    div.ovd-tile.ovd-tile--work(v-if="worked > 0")
+  div.ovd-tiles(v-if="worked > 0")
+    div.ovd-tile.ovd-tile--work
       span.ovd-tile-value {{ duration(worked) }}
       span.ovd-tile-label Worked
 
@@ -29,9 +26,6 @@ section.ovd(aria-live="polite" :aria-label="longDate")
   )
     img.ovd-own-photo(v-if="own.photo" :src="own.photo" alt="")
     span.ovd-own-text
-      span.ovd-own-kind
-        icon(:name="own.icon" scale="0.7")
-        | {{ own.kind }}
       span.ovd-own-title {{ own.title }}
       span.ovd-own-when {{ own.when }}
       span.ovd-own-notes(v-if="own.notes") {{ own.notes }}
@@ -82,29 +76,21 @@ section.ovd(aria-live="polite" :aria-label="longDate")
             icon.ovd-item-repeat(v-if="item.repeating" name="redo" scale="0.55")
             | {{ meta(item) }}
 
-  button.ovd-add(type="button" @click="$emit('add')")
-    icon(name="plus" scale="0.75")
-    span.ovd-add-text Add a holiday, trip or event
-
-  router-link.ovd-open(:to="{ path: '/time-blocking', query: { date: day.date } }")
-    icon(name="calendar-week" scale="0.85")
-    span.ovd-open-text {{ day.date < today ? 'Open in Time Blocking' : 'Plan this day' }}
-    icon.ovd-open-arrow(name="chevron-right" scale="0.7")
+  //- A new own entry on this day: a word, a colour, a photo.
+  button.ovd-open(type="button" @click="$emit('add')")
+    icon(name="plus" scale="0.8")
+    span.ovd-open-text Add to this day
 </template>
 
 <script lang="ts">
+import 'vue-awesome/icons/birthday-cake';
 import 'vue-awesome/icons/calendar';
-import 'vue-awesome/icons/calendar-week';
 import 'vue-awesome/icons/check';
-import 'vue-awesome/icons/chevron-right';
-import 'vue-awesome/icons/clock';
-import 'vue-awesome/icons/hiking';
 import 'vue-awesome/icons/pen';
 import 'vue-awesome/icons/plus';
 import 'vue-awesome/icons/redo';
 import 'vue-awesome/icons/star';
 import 'vue-awesome/icons/tasks';
-import 'vue-awesome/icons/umbrella-beach';
 import moment from 'moment';
 import type { PropType } from 'vue';
 import {
@@ -118,15 +104,8 @@ import { LifeEvent, lifeEventWhen } from '~/util/lifeEvents';
 
 const KINDS: Record<OverviewItemKind, { label: string; icon: string }> = {
   life: { label: 'Your entry', icon: 'star' },
-  block: { label: 'Time block', icon: 'clock' },
   calendar: { label: 'Calendar entry', icon: 'calendar' },
   todo: { label: 'Todo due', icon: 'tasks' },
-};
-
-const OWN_ICONS: Record<string, string> = {
-  holiday: 'umbrella-beach',
-  trip: 'hiking',
-  event: 'star',
 };
 
 export default {
@@ -184,8 +163,6 @@ export default {
               ref: item.ref,
               title: item.title,
               color: item.color,
-              kind: item.source,
-              icon: OWN_ICONS[event ? event.kind : 'event'],
               when: [event ? lifeEventWhen(event) : '', item.spanDays > 1 ? item.time : '']
                 .filter(Boolean)
                 .join(' · '),
@@ -206,15 +183,17 @@ export default {
     },
     emptyText(): string {
       if (!this.loaded) return 'Loading…';
-      return this.day.date < this.today ? 'Nothing on this day.' : 'Nothing planned yet.';
+      return this.day.date < this.today ? 'Nothing on this day.' : 'Nothing on this day yet.';
     },
   },
   methods: {
     duration: durationLabel,
     kindLabel(item: OverviewItem): string {
+      if (item.birthday) return 'Birthday';
       return item.done ? 'Todo done' : KINDS[item.kind].label;
     },
     kindIcon(item: OverviewItem): string {
+      if (item.birthday) return 'birthday-cake';
       return item.done ? 'check' : KINDS[item.kind].icon;
     },
     meta(item: OverviewItem): string {
@@ -324,10 +303,6 @@ export default {
   box-shadow: inset 0 3px 0 var(--tile-color);
 }
 
-.ovd-tile--plan {
-  --tile-color: var(--ov-plan);
-}
-
 .ovd-tile--work {
   --tile-color: var(--ov-work);
 }
@@ -396,17 +371,6 @@ export default {
   background: linear-gradient(transparent, rgba(15, 23, 42, 0.78));
 }
 
-.ovd-own-kind {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  color: var(--item-color) !important;
-  font-size: 0.66rem;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
 .ovd-own-title {
   color: var(--ov-ink) !important;
   font-size: 1rem;
@@ -430,7 +394,6 @@ export default {
   -webkit-line-clamp: 3;
 }
 
-.ovd-own--photo .ovd-own-kind,
 .ovd-own--photo .ovd-own-title,
 .ovd-own--photo .ovd-own-when,
 .ovd-own--photo .ovd-own-notes {
@@ -457,33 +420,6 @@ export default {
 .ovd-own:hover .ovd-own-edit,
 .ovd-own:focus-visible .ovd-own-edit {
   opacity: 1;
-}
-
-.ovd-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.6rem;
-  border: 1px dashed var(--ov-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--ov-muted) !important;
-  font-size: 0.8rem;
-  font-weight: 750;
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.ovd-add:hover,
-.ovd-add:focus-visible {
-  border-color: var(--ov-life);
-  background: color-mix(in srgb, var(--ov-life) 12%, transparent);
-  color: var(--ov-ink) !important;
-}
-
-.ovd-add-text {
-  color: inherit !important;
 }
 
 .ovd-list {
@@ -616,9 +552,13 @@ export default {
 .ovd-open {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.5rem;
+  width: 100%;
   padding: 0.55rem 0.7rem;
+  border: 0;
   border-radius: 10px;
+  cursor: pointer;
   background: var(--ov-accent-soft);
   color: var(--ov-accent-ink) !important;
   font-size: 0.86rem;
@@ -634,11 +574,6 @@ export default {
 }
 
 .ovd-open-text {
-  flex: 1 1 auto;
   color: inherit !important;
-}
-
-.ovd-open-arrow {
-  opacity: 0.7;
 }
 </style>

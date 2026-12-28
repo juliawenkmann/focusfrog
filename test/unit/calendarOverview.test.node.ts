@@ -1,12 +1,14 @@
 import moment from 'moment';
-import type { TimeBlock } from '../../src/util/calendarBlocks';
 import type { CalendarEntry } from '../../src/util/calendarEntries';
 import {
+  BIRTHDAY_COLOR,
+  birthdayItems,
   durationLabel,
   calendarFilter,
   calendarTodos,
+  carryBirthdaysHidden,
   dayEvent,
-  FILTER_BLOCKS,
+  FILTER_BIRTHDAYS,
   FILTER_DAYS_OFF,
   FILTER_LIFE,
   FILTER_TODOS,
@@ -26,7 +28,6 @@ import {
   overviewTitle,
   pickKeyDates,
   rangeHolds,
-  readableBlocks,
   shiftAnchor,
   todosLabel,
   toggleFilter,
@@ -38,22 +39,6 @@ import {
   yearMonths,
 } from '../../src/util/calendarOverview';
 
-const block = (id: string, date: string, start: string, end: string, extra = {}): TimeBlock => ({
-  id,
-  title: id,
-  type: 'work',
-  date,
-  start,
-  end,
-  notes: '',
-  repeat: 'none',
-  repeatDays: [],
-  repeatUntil: '',
-  skipDates: [],
-  createdAt: '',
-  updatedAt: '',
-  ...extra,
-});
 const todo = (id: string, dueDate: string, extra = {}): OverviewTodo => ({
   id,
   title: id,
@@ -79,7 +64,6 @@ const entry = (id: string, start: string, end: string, extra = {}): CalendarEntr
 });
 const sources = (extra: Partial<OverviewSources> = {}): OverviewSources => ({
   events: [],
-  blocks: [],
   todos: [],
   projects: [
     { id: 'thesis', name: 'Thesis', color: '#3b82f6', createdAt: '', updatedAt: '' },
@@ -165,14 +149,10 @@ describe('the days a view shows', () => {
 describe('what is on a day', () => {
   const week = overviewDates('week', '2026-12-21');
 
-  test('blocks, calendar entries and due todos, in the order of the day', () => {
+  test('calendar entries and due todos, in the order of the day', () => {
     const days = overviewDays(
       week,
       sources({
-        blocks: [
-          block('Write', '2026-12-22', '10:00', '12:30', { projectId: 'thesis' }),
-          block('Run', '2026-12-22', '07:00', '08:00'),
-        ],
         todos: [
           todo('Send draft', '2026-12-22', { dueTime: '09:00', projectId: 'thesis' }),
           todo('Buy gifts', '2026-12-22'),
@@ -189,21 +169,7 @@ describe('what is on a day', () => {
     );
     const tuesday = days['2026-12-22'];
     // All-day entries first, then by the clock; a todo that is only due comes last.
-    expect(titles(tuesday.items)).toEqual([
-      'Visit',
-      'Run',
-      'Dentist',
-      'Send draft',
-      'Write',
-      'Buy gifts',
-    ]);
-    expect(tuesday.plannedMinutes).toBe(210);
-    expect(tuesday.items.find(item => item.title === 'Write')).toMatchObject({
-      kind: 'block',
-      color: '#3b82f6',
-      source: 'Thesis',
-      time: '10:00–12:30',
-    });
+    expect(titles(tuesday.items)).toEqual(['Visit', 'Dentist', 'Send draft', 'Buy gifts']);
     expect(tuesday.items.find(item => item.title === 'Dentist')).toMatchObject({
       kind: 'calendar',
       color: '#22c55e',
@@ -213,6 +179,8 @@ describe('what is on a day', () => {
     });
     expect(tuesday.items.find(item => item.title === 'Send draft')).toMatchObject({
       kind: 'todo',
+      color: '#3b82f6',
+      source: 'Thesis',
       time: 'Due 09:00',
       allDay: false,
     });
@@ -221,69 +189,35 @@ describe('what is on a day', () => {
     expect(days['2026-12-24'].items).toEqual([]);
   });
 
-  test('stored blocks that cannot be read are left out', () => {
-    const stored = [
-      block('fine', '2026-12-22', '10:00', '11:00'),
-      { ...block('until midnight', '2026-12-22', '22:00', '24:00'), repeat: 'sometimes' },
-      block('backwards', '2026-12-22', '11:00', '10:00'),
-      block('no day', 'tomorrow', '10:00', '11:00'),
-      { title: 'no id' },
-      null,
-    ];
-    const blocks = readableBlocks(stored);
-    expect(blocks.map(each => each.id)).toEqual(['fine', 'until midnight']);
-    expect(blocks[1].repeat).toBe('none');
-    expect(readableBlocks('nothing')).toEqual([]);
-  });
-
-  test('a series is on each of its days, but not on skipped ones', () => {
-    const days = overviewDays(
-      week,
-      sources({
-        blocks: [
-          block('Standup', '2026-12-01', '09:00', '09:15', {
-            repeat: 'weekdays',
-            skipDates: ['2026-12-23'],
-          }),
-        ],
-      })
-    );
-    const withStandup = week.filter(date => days[date].items.length > 0);
-    expect(withStandup).toEqual(['2026-12-21', '2026-12-22', '2026-12-24', '2026-12-25']);
-    expect(days['2026-12-21'].items[0].repeating).toBe(true);
-  });
-
-  test('the filters hide time blocks, todos, a calendar or the days off', () => {
+  test('the filters hide a calendar, the birthdays or the days off; todos have their own', () => {
     const everything = {
-      blocks: [block('Write', '2026-12-22', '10:00', '11:00', { projectId: 'thesis' })],
       todos: [todo('Thesis todo', '2026-12-22', { projectId: 'thesis' })],
       entries: [
         entry('Dentist', at('2026-12-22', '08:30'), at('2026-12-22', '09:00')),
         entry('Anna', '2026-12-22', '2026-12-23', { allDay: true, calendarId: 'birthdays' }),
       ],
+      calendars: [
+        { id: 'home', title: 'Home', color: '#22c55e', source: 'iCloud' },
+        { id: 'birthdays', title: 'Birthdays', color: '#8295af', source: 'Other' },
+      ],
       holidays: new Set(['2026-12-22']),
     };
     const shown = (hidden: string[]) =>
       overviewDays(week, sources({ ...everything, hidden }))['2026-12-22'];
-    expect(titles(shown([]).items)).toEqual(['Anna', 'Dentist', 'Write', 'Thesis todo']);
-    expect(titles(shown([FILTER_BLOCKS]).items)).toEqual(['Anna', 'Dentist', 'Thesis todo']);
-    expect(shown([FILTER_BLOCKS]).plannedMinutes).toBe(0);
+    expect(titles(shown([]).items)).toEqual(['Anna', 'Dentist', 'Thesis todo']);
     // Todos have no switch up there (an old saved one does nothing): theirs is with the
     // day's own list, and the calendar itself can be had without them.
-    expect(titles(shown([FILTER_TODOS]).items)).toEqual([
-      'Anna',
-      'Dentist',
-      'Write',
-      'Thesis todo',
-    ]);
+    expect(titles(shown([FILTER_TODOS]).items)).toEqual(['Anna', 'Dentist', 'Thesis todo']);
     const all = overviewDays(week, sources({ ...everything, hidden: [] }));
-    expect(titles(withoutTodos(all)['2026-12-22'].items)).toEqual(['Anna', 'Dentist', 'Write']);
-    expect(withoutTodos(all)['2026-12-22']).toMatchObject({ holiday: true, plannedMinutes: 60 });
+    expect(titles(withoutTodos(all)['2026-12-22'].items)).toEqual(['Anna', 'Dentist']);
+    expect(withoutTodos(all)['2026-12-22']).toMatchObject({ holiday: true });
     expect(titles(all['2026-12-22'].items)).toContain('Thesis todo');
-    // Not the birthdays: everything but that calendar.
-    expect(titles(shown([calendarFilter('birthdays')]).items)).not.toContain('Anna');
+    // Not the birthdays: their own switch, not the switch of the calendar they are in.
+    expect(titles(shown([FILTER_BIRTHDAYS]).items)).not.toContain('Anna');
+    expect(titles(shown([calendarFilter('birthdays')]).items)).toContain('Anna');
+    expect(titles(shown([calendarFilter('home')]).items)).not.toContain('Dentist');
     // Only the birthdays (the calendar itself then leaves the todos out).
-    const only = [FILTER_BLOCKS, FILTER_DAYS_OFF, calendarFilter('home')];
+    const only = [FILTER_DAYS_OFF, calendarFilter('home')];
     const onlyDays = withoutTodos(overviewDays(week, sources({ ...everything, hidden: only })));
     expect(titles(onlyDays['2026-12-22'].items)).toEqual(['Anna']);
     expect(shown(only)).toMatchObject({ holiday: false });
@@ -306,21 +240,15 @@ describe('what is on a day', () => {
     const days = overviewDays(
       week,
       sources({
-        blocks: [block('Daily', '2026-12-21', '09:00', '10:00', { repeat: 'daily' })],
         todos: [todo('One', '2026-12-22'), todo('Two', '2026-12-27')],
         entries: [entry('Visit', '2026-12-22', '2026-12-24', { allDay: true })],
       })
     );
-    expect(overviewStats(Object.values(days))).toMatchObject({
-      plannedMinutes: 420,
-      blocks: 7,
-      events: 2,
-      todos: 2,
-    });
+    expect(overviewStats(Object.values(days))).toMatchObject({ events: 2, todos: 2 });
   });
 });
 
-describe('days gone by show what was done, days to come what is planned', () => {
+describe('days gone by show what was done, days to come what is due', () => {
   // Wednesday is today: Monday and Tuesday are over.
   const week = overviewDates('week', '2026-12-21');
   const local = (date: string, time: string) =>
@@ -329,7 +257,6 @@ describe('days gone by show what was done, days to come what is planned', () => 
     week,
     sources({
       todayKey: '2026-12-23',
-      blocks: [block('Deep work', '2026-12-01', '09:00', '11:00', { repeat: 'daily' })],
       todos: [
         todo('Sent the draft', '2026-12-22', {
           completed: true,
@@ -360,22 +287,16 @@ describe('days gone by show what was done, days to come what is planned', () => 
       'Sent the draft (Done 16:40)',
     ]);
     expect(on('2026-12-22')).toEqual(['Water plants (Done 08:00)']);
-    expect(days['2026-12-21'].plannedMinutes).toBe(0);
     expect(days['2026-12-21'].items.filter(item => item.done)).toHaveLength(2);
   });
 
-  test('today: the plans, what is due, and what is done already', () => {
-    expect(on('2026-12-23')).toEqual([
-      'Deep work (09:00–11:00)',
-      'Done today (Done 10:15)',
-      'Due today (Due)',
-    ]);
-    expect(days['2026-12-23'].plannedMinutes).toBe(120);
+  test('today: what is due, and what is done already', () => {
+    expect(on('2026-12-23')).toEqual(['Done today (Done 10:15)', 'Due today (Due)']);
   });
 
-  test('a day to come: plans and dated todos, but no routines', () => {
-    expect(on('2026-12-25')).toEqual(['Deep work (09:00–11:00)']);
-    expect(on('2026-12-26')).toEqual(['Deep work (09:00–11:00)', 'Book the train (Due 12:00)']);
+  test('a day to come: dated todos, but no routines', () => {
+    expect(on('2026-12-25')).toEqual([]);
+    expect(on('2026-12-26')).toEqual(['Book the train (Due 12:00)']);
   });
 
   test("a day's todos have a name: done on a day gone by, due on one to come", () => {
@@ -388,7 +309,7 @@ describe('days gone by show what was done, days to come what is planned', () => 
   });
 
   test('the numbers tell done from due', () => {
-    expect(overviewStats(Object.values(days))).toMatchObject({ done: 4, todos: 2, blocks: 5 });
+    expect(overviewStats(Object.values(days))).toMatchObject({ done: 4, todos: 2 });
   });
 
   test('todos are read with when they were done and whether they repeat', () => {
@@ -421,7 +342,7 @@ describe('days gone by show what was done, days to come what is planned', () => 
   });
 });
 
-describe('own entries: holidays and day trips', () => {
+describe('own entries: a word, a colour, a photo', () => {
   const august = overviewDates('month', '2027-08-10');
   const days = overviewDays(
     august,
@@ -431,7 +352,9 @@ describe('own entries: holidays and day trips', () => {
         {
           id: 'garda',
           title: 'Lake Garda',
+          // From before colours: it keeps the colour of the kind it had.
           kind: 'holiday',
+          color: '',
           from: '2027-08-03',
           to: '2027-08-14',
           photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
@@ -442,7 +365,8 @@ describe('own entries: holidays and day trips', () => {
         {
           id: 'hike',
           title: 'Hike',
-          kind: 'trip',
+          kind: 'event',
+          color: '#f6bf26',
           from: '2027-08-21',
           to: '2027-08-21',
           photoId: '',
@@ -465,12 +389,15 @@ describe('own entries: holidays and day trips', () => {
     expect(days['2027-08-03'].items[0]).toMatchObject({
       kind: 'life',
       color: '#0ea5e9',
-      source: 'Holiday',
       time: 'Day 1 of 12',
       spanDays: 12,
       photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
     });
-    expect(days['2027-08-21'].items[0]).toMatchObject({ title: 'Hike', time: 'All day' });
+    expect(days['2027-08-21'].items[0]).toMatchObject({
+      title: 'Hike',
+      time: 'All day',
+      color: '#f6bf26',
+    });
     expect(days['2027-08-15'].items).toEqual([]);
   });
 
@@ -499,7 +426,6 @@ describe('own entries: holidays and day trips', () => {
         key: 'garda@2027-08-03',
         ref: 'garda',
         title: 'Lake Garda',
-        source: 'Holiday',
         color: '#0ea5e9',
         photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
         from: 1,
@@ -524,6 +450,7 @@ describe('own entries: holidays and day trips', () => {
             id: 'garda',
             title: 'Lake Garda',
             kind: 'holiday',
+            color: '',
             from: '2027-08-03',
             to: '2027-08-06',
             photoId: '',
@@ -557,6 +484,7 @@ describe('own entries: holidays and day trips', () => {
             id: 'hike',
             title: 'Hike',
             kind: 'trip',
+            color: '',
             from: '2027-08-21',
             to: '2027-08-21',
             photoId: '',
@@ -577,55 +505,148 @@ describe('the switches above the calendar', () => {
     { id: 'a', title: 'Kalender', color: '#0088ff', source: 'Exchange' },
     { id: 'b', title: 'Birthdays', color: '#8295af', source: 'Other' },
     { id: 'c', title: 'Kalender', color: '#ff8d28', source: 'Uni' },
+    { id: 'd', title: 'Arbeit', color: '#cb30e0', source: 'iCloud' },
   ];
   const filters = overviewFilters(calendars);
 
-  test('one for own entries, blocks and days off, and one for each calendar; none for todos', () => {
+  test('own entries, birthdays, days off, and one for each calendar that is shown', () => {
+    // None for todos or time blocks, none for a calendar of birthdays (they share one), and
+    // none for a calendar that is kept off the page.
     expect(filters.map(filter => filter.key)).toEqual([
       FILTER_LIFE,
-      FILTER_BLOCKS,
+      FILTER_BIRTHDAYS,
       FILTER_DAYS_OFF,
       'calendar:a',
-      'calendar:b',
       'calendar:c',
     ]);
     // Two calendars with one name are told apart by where they come from.
     expect(filters.slice(3).map(filter => filter.label)).toEqual([
       'Kalender · Exchange',
-      'Birthdays',
       'Kalender · Uni',
     ]);
-    expect(filters[4].color).toBe('#8295af');
+    expect(filters[1]).toMatchObject({ label: 'Birthdays', color: BIRTHDAY_COLOR });
+    // Without the Mac's calendars (a phone) there are no birthdays to switch.
+    expect(overviewFilters([]).map(filter => filter.key)).toEqual([FILTER_LIFE, FILTER_DAYS_OFF]);
   });
 
   test('a click hides or shows one', () => {
-    expect(toggleFilter([], 'calendar:b')).toEqual(['calendar:b']);
-    expect(toggleFilter(['calendar:b', FILTER_BLOCKS], 'calendar:b')).toEqual([FILTER_BLOCKS]);
+    expect(toggleFilter([], 'calendar:a')).toEqual(['calendar:a']);
+    expect(toggleFilter(['calendar:a', FILTER_LIFE], 'calendar:a')).toEqual([FILTER_LIFE]);
   });
 
   test('"only" shows one alone, and again brings everything back', () => {
-    const onlyBirthdays = onlyFilter([FILTER_BLOCKS], 'calendar:b', filters);
-    expect(onlyBirthdays).toEqual([
-      FILTER_LIFE,
-      FILTER_BLOCKS,
-      FILTER_DAYS_OFF,
-      'calendar:a',
-      'calendar:c',
-    ]);
-    expect(onlyFilter(onlyBirthdays, 'calendar:b', filters)).toEqual([]);
+    const onlyBirthdays = onlyFilter([FILTER_LIFE], FILTER_BIRTHDAYS, filters);
+    expect(onlyBirthdays).toEqual([FILTER_LIFE, FILTER_DAYS_OFF, 'calendar:a', 'calendar:c']);
+    expect(onlyFilter(onlyBirthdays, FILTER_BIRTHDAYS, filters)).toEqual([]);
     // Another one takes over.
-    expect(onlyFilter(onlyBirthdays, FILTER_BLOCKS, filters)).not.toContain(FILTER_BLOCKS);
+    expect(onlyFilter(onlyBirthdays, FILTER_LIFE, filters)).not.toContain(FILTER_LIFE);
   });
 
-  test('a saved choice drops calendars that are gone, once the calendars are known', () => {
-    // The switch todos once had is gone too.
-    const saved = [FILTER_BLOCKS, FILTER_TODOS, 'calendar:b', 'calendar:gone', 'junk'];
-    expect(knownHidden(saved, filters, true)).toEqual([FILTER_BLOCKS, 'calendar:b']);
+  test('a saved choice drops switches that are gone, once the calendars are known', () => {
+    // The switches todos and time blocks once had are gone too.
+    const saved = ['blocks', FILTER_TODOS, FILTER_BIRTHDAYS, 'calendar:a', 'calendar:gone', 'junk'];
+    expect(knownHidden(saved, filters, true)).toEqual([FILTER_BIRTHDAYS, 'calendar:a']);
     expect(knownHidden(saved, overviewFilters([]), false)).toEqual([
-      FILTER_BLOCKS,
-      'calendar:b',
+      FILTER_BIRTHDAYS,
+      'calendar:a',
       'calendar:gone',
     ]);
+  });
+
+  test('birthdays that were hidden with their calendar stay hidden', () => {
+    expect(carryBirthdaysHidden(['calendar:b'], calendars)).toEqual([
+      'calendar:b',
+      FILTER_BIRTHDAYS,
+    ]);
+    expect(carryBirthdaysHidden(['calendar:a'], calendars)).toEqual(['calendar:a']);
+    expect(carryBirthdaysHidden([FILTER_BIRTHDAYS, 'calendar:b'], calendars)).toEqual([
+      FILTER_BIRTHDAYS,
+      'calendar:b',
+    ]);
+  });
+});
+
+describe('birthdays, and calendars kept off the page', () => {
+  const calendars = [
+    { id: 'work', title: 'Arbeit', color: '#cb30e0', source: 'iCloud' },
+    { id: 'private', title: 'Privat', color: '#34aadc', source: 'iCloud' },
+    { id: 'contacts', title: 'Birthdays', color: '#8295af', source: 'Other' },
+    {
+      id: 'holidays',
+      title: 'Deutsche Feiertage',
+      color: '#cc73e1',
+      source: 'Subscribed Calendars',
+    },
+    { id: 'uni', title: 'Kalender', color: '#ff8d28', source: 'Uni' },
+  ];
+  const allDay = (id: string, from: string, to: string, calendarId: string, title = id) =>
+    entry(id, from, to, { allDay: true, calendarId, title: title.split('@')[0] });
+  // Everything the Mac has read, over three years: each time a repeating entry happens has
+  // the same item before the @.
+  const entries = [
+    allDay('ada@1', '2025-03-14', '2025-03-15', 'work'),
+    allDay('ada@2', '2026-03-14', '2026-03-15', 'work'),
+    allDay('ada@3', '2027-03-14', '2027-03-15', 'work'),
+    // Once only, in a calendar that is kept off the page.
+    allDay('team day@1', '2026-03-13', '2026-03-14', 'work'),
+    entry('standup@1', at('2026-03-10', '09:00'), at('2026-03-10', '09:15'), {
+      calendarId: 'work',
+    }),
+    entry('dinner@1', at('2026-03-10', '19:00'), at('2026-03-10', '21:00'), {
+      calendarId: 'private',
+    }),
+    // A public holiday comes back every year too.
+    allDay('neujahr@1', '2026-01-01', '2026-01-02', 'holidays'),
+    allDay('neujahr@2', '2027-01-01', '2027-01-02', 'holidays'),
+    // Seen once in what was read, but in the calendar of birthdays.
+    allDay('anna@1', '2026-03-15', '2026-03-16', 'contacts'),
+    // Every year, but three days long; and every month.
+    allDay('conference@1', '2026-03-09', '2026-03-12', 'uni'),
+    allDay('conference@2', '2027-03-09', '2027-03-12', 'uni'),
+    allDay('rent@1', '2026-02-01', '2026-02-02', 'uni'),
+    allDay('rent@2', '2026-03-01', '2026-03-02', 'uni'),
+  ];
+  const week = overviewDates('week', '2026-03-11');
+  const shown = (hidden: string[] = []) =>
+    overviewDays(week, sources({ entries, calendars, hidden, todayKey: '2026-03-09' }));
+
+  test('an all-day entry that comes back every year is a birthday, whatever calendar it is in', () => {
+    expect(Array.from(birthdayItems(entries, calendars)).sort()).toEqual(['ada', 'anna']);
+    // Seen once only, nothing tells that it repeats.
+    expect(birthdayItems(entries.slice(1, 2), calendars).size).toBe(0);
+    const days = shown();
+    expect(days['2026-03-14'].items.find(item => item.title === 'ada')).toMatchObject({
+      kind: 'calendar',
+      birthday: true,
+      color: BIRTHDAY_COLOR,
+      source: 'Birthday',
+      filter: FILTER_BIRTHDAYS,
+    });
+    expect(days['2026-03-15'].items[0]).toMatchObject({ title: 'anna', birthday: true });
+    expect(days['2026-03-11'].items.find(item => item.title === 'conference')).toMatchObject({
+      birthday: false,
+      color: '#ff8d28',
+    });
+    expect(overviewStats(Object.values(days))).toMatchObject({ birthdays: 2, events: 3 });
+  });
+
+  test('a calendar kept off the page shows nothing but its birthdays', () => {
+    const days = shown();
+    // Tuesday has a meeting and a dinner in them, Friday an all-day entry.
+    expect(titles(days['2026-03-10'].items)).toEqual(['conference']);
+    expect(titles(days['2026-03-13'].items)).toEqual([]);
+    expect(titles(days['2026-03-14'].items)).toEqual(['ada']);
+  });
+
+  test('the birthdays have one switch', () => {
+    const days = shown([FILTER_BIRTHDAYS]);
+    expect(titles(days['2026-03-11'].items)).toEqual(['conference']);
+    expect(days['2026-03-14'].items).toEqual([]);
+    expect(days['2026-03-15'].items).toEqual([]);
+    // Hiding the calendars they are in does not hide them.
+    const still = shown([calendarFilter('work'), calendarFilter('contacts')]);
+    expect(titles(still['2026-03-14'].items)).toEqual(['ada']);
+    expect(titles(still['2026-03-15'].items)).toEqual(['anna']);
   });
 });
 

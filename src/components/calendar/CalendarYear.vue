@@ -1,6 +1,6 @@
 <template lang="pug">
 //- The whole year: twelve small months. Each day takes the colour of what is on it (an
-//- all-day calendar entry, a day off), or is shaded by the time planned or worked.
+//- own entry, a birthday, a day off), or is shaded by the hours worked.
 div.ovy(:style="{ '--date-lines': dateLines }")
   div.ovy-bar
     div.ovy-legend(aria-hidden="true")
@@ -10,7 +10,7 @@ div.ovy(:style="{ '--date-lines': dateLines }")
           span.ovy-legend-text Your own entries
         span.ovy-key
           span.ovy-key-event
-          span.ovy-legend-text All-day entry, in its calendar’s colour
+          span.ovy-legend-text Birthday or all-day entry, in its colour
       template(v-else)
         span.ovy-legend-text Less
         span.ovy-swatch(v-for="level in 5" :key="level" :class="'ovy-heat-' + shade + '-' + (level - 1)")
@@ -110,7 +110,7 @@ export default {
     days: { type: Object as PropType<Record<string, OverviewDay>>, required: true },
     // Minutes worked per day.
     worked: { type: Object as PropType<Record<string, number>>, required: true },
-    shade: { type: String as PropType<'events' | 'plans' | 'hours'>, required: true },
+    shade: { type: String as PropType<'events' | 'hours'>, required: true },
     // The photos of the own entries that have arrived: a url for each photo id.
     photos: { type: Object as PropType<Record<string, string>>, default: () => ({}) },
     selected: { type: String, required: true },
@@ -125,7 +125,6 @@ export default {
           text: 'Events',
           title: 'Colour each day by its all-day entries: trips, birthdays, days off',
         },
-        { value: 'plans', text: 'Plans', title: 'Shade each day by the time blocked on it' },
         { value: 'hours', text: 'Hours', title: 'Shade each day by the hours worked on it' },
       ],
     };
@@ -182,10 +181,9 @@ export default {
     cell(date: string) {
       const day = this.days[date] as OverviewDay | undefined;
       const value = moment(date, DATE_FORMAT);
-      const planned = day ? day.plannedMinutes : 0;
       const worked = this.worked[date] || 0;
       const events = this.shade === 'events';
-      const minutes = events ? 0 : this.shade === 'hours' ? worked : planned;
+      const minutes = events ? 0 : worked;
       const event = events ? dayEvent(day) : null;
       const weekend = value.isoWeekday() >= 6;
       const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
@@ -204,7 +202,6 @@ export default {
         day && day.feiertag,
         day && day.holiday && 'Holiday',
         ...allDay,
-        planned > 0 && `${durationLabel(planned)} planned`,
         worked > 0 && `${durationLabel(worked)} worked`,
         entries > 0 && `${entries} ${entries === 1 ? 'entry' : 'entries'}`,
         todos > 0 && `${todos} ${todos === 1 ? 'todo' : 'todos'} due`,
@@ -451,19 +448,14 @@ export default {
   color: var(--ov-muted) !important;
 }
 
-// Shading: blue for plans, green (the colour of work) for hours. Events take the colour of
-// the entry instead (below).
+// Shading: green (the colour of work) for hours. Events take the colour of the entry
+// instead (below).
 .ovy-heat-events-0,
-.ovy-heat-plans-0,
 .ovy-heat-hours-0 {
   --heat: var(--ov-well);
 }
 
 @for $level from 1 through 4 {
-  .ovy-heat-plans-#{$level} {
-    --heat: var(--ov-plan-#{$level});
-  }
-
   .ovy-heat-hours-#{$level} {
     --heat: var(--ov-work-#{$level});
   }
@@ -473,12 +465,10 @@ export default {
   background: var(--heat);
 }
 
-.ovy-heat-plans-3 .ovy-day-number,
 .ovy-heat-hours-3 .ovy-day-number {
   color: var(--ov-heat-ink-3) !important;
 }
 
-.ovy-heat-plans-4 .ovy-day-number,
 .ovy-heat-hours-4 .ovy-day-number {
   color: var(--ov-heat-ink-4) !important;
 }
@@ -489,13 +479,11 @@ export default {
 }
 
 .ovy-day--off.ovy-heat-events-0,
-.ovy-day--off.ovy-heat-plans-0,
 .ovy-day--off.ovy-heat-hours-0 {
   --heat: var(--ov-off-soft);
 }
 
 .ovy-day--off.ovy-heat-events-0 .ovy-day-number,
-.ovy-day--off.ovy-heat-plans-0 .ovy-day-number,
 .ovy-day--off.ovy-heat-hours-0 .ovy-day-number {
   color: var(--ov-off) !important;
 }
@@ -542,7 +530,7 @@ export default {
   width: 1.7rem;
   height: 0.95rem;
   border-radius: 4px;
-  background: color-mix(in srgb, var(--ov-plan) var(--ov-event-tint), var(--ov-tint-base));
+  background: color-mix(in srgb, var(--ov-birthday) var(--ov-event-tint), var(--ov-tint-base));
 }
 
 // The dates of a month worth knowing, under its days.

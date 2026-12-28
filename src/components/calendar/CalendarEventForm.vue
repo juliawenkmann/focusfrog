@@ -1,9 +1,9 @@
 <template lang="pug">
-//- Adds or changes one of the owner's own entries: a holiday, a day trip, an event.
+//- Adds or changes one of the owner's own entries: a word, a colour, a photo.
 b-modal(
   id="ov-event-form"
   :visible="value"
-  :title="event ? 'Edit entry' : 'New entry'"
+  :title="event ? 'Edit entry' : 'Add to the calendar'"
   centered
   hide-footer
   @shown="focusTitle"
@@ -14,21 +14,31 @@ b-modal(
       b-form-input#ove-title(
         ref="title"
         v-model="draft.title"
-        placeholder="Lake Garda, hike with Anna, concert..."
+        placeholder="Rome, concert, Anna visits…"
         autocomplete="off"
         maxlength="120"
       )
-    //- One of three: labels of hidden radio buttons, so the arrow keys choose too.
-    div.ove-kinds(role="radiogroup" aria-label="Kind of entry")
-      label.ove-kind(
-        v-for="kind in kinds"
-        :key="kind.value"
-        :class="{ 'ove-kind--active': draft.kind === kind.value }"
-        :style="{ '--kind-color': kind.color }"
-      )
-        input.ove-hidden-input(v-model="draft.kind" type="radio" name="ove-kind" :value="kind.value")
-        icon(:name="kind.icon" scale="0.85")
-        span.ove-kind-label {{ kind.label }}
+    //- Google Calendar's colours: labels of hidden radio buttons, so the arrow keys choose too.
+    b-form-group
+      template(#label)
+        | Colour
+        span.ove-color-name {{ colorName }}
+      div.ove-colors(role="radiogroup" aria-label="Colour")
+        label.ove-color(
+          v-for="color in colors"
+          :key="color.value || 'as-it-is'"
+          :class="{ 'ove-color--active': draft.color === color.value }"
+          :style="{ '--swatch': color.shown, '--swatch-ink': color.ink }"
+          :title="color.name"
+        )
+          input.ove-hidden-input(
+            v-model="draft.color"
+            type="radio"
+            name="ove-color"
+            :value="color.value"
+            :aria-label="color.name"
+          )
+          icon.ove-color-check(v-if="draft.color === color.value" name="check" scale="0.7")
     div.ove-dates
       b-form-group(label="From" label-for="ove-from")
         b-form-input#ove-from(v-model="draft.from" type="date" @change="keepOrder")
@@ -73,21 +83,20 @@ b-modal(
 </template>
 
 <script lang="ts">
-import 'vue-awesome/icons/hiking';
+import 'vue-awesome/icons/check';
 import 'vue-awesome/icons/image';
-import 'vue-awesome/icons/star';
 import 'vue-awesome/icons/trash-alt';
-import 'vue-awesome/icons/umbrella-beach';
 import moment from 'moment';
 import type { PropType } from 'vue';
-import { LifeEvent, LifeEventKind, LIFE_EVENT_KINDS, lifeEventDays } from '~/util/lifeEvents';
+import {
+  DEFAULT_EVENT_COLOR,
+  EVENT_COLORS,
+  LifeEvent,
+  lifeEventColor,
+  lifeEventDays,
+} from '~/util/lifeEvents';
 
 const DATE = 'YYYY-MM-DD';
-const ICONS: Record<LifeEventKind, string> = {
-  holiday: 'umbrella-beach',
-  trip: 'hiking',
-  event: 'star',
-};
 
 const isDate = (value: string) => moment(value, DATE, true).isValid();
 
@@ -109,8 +118,8 @@ export default {
   },
   data() {
     return {
-      kinds: LIFE_EVENT_KINDS.map(kind => ({ ...kind, icon: ICONS[kind.value] })),
-      draft: { title: '', kind: 'holiday' as LifeEventKind, from: '', to: '', notes: '' },
+      // color: one of EVENT_COLORS, or '' for the colour an older entry has had so far.
+      draft: { title: '', color: DEFAULT_EVENT_COLOR, from: '', to: '', notes: '' },
       // A photo picked here, shown from this device until it is saved.
       file: null as File | null,
       preview: '',
@@ -121,6 +130,21 @@ export default {
     };
   },
   computed: {
+    // The colours to pick from. An entry from before colours also offers the one it has.
+    colors(): { name: string; value: string; shown: string; ink: string }[] {
+      const event = this.event as LifeEvent | null;
+      const picked = EVENT_COLORS.map(color => ({ ...color, shown: color.value }));
+      return event && !EVENT_COLORS.some(color => color.value === event.color)
+        ? [
+            { name: 'As it is', value: event.color, shown: lifeEventColor(event), ink: '#ffffff' },
+            ...picked,
+          ]
+        : picked;
+    },
+    colorName(): string {
+      const color = this.colors.find(each => each.value === this.draft.color);
+      return color ? color.name : '';
+    },
     datesValid(): boolean {
       return isDate(this.draft.from) && isDate(this.draft.to) && this.draft.to >= this.draft.from;
     },
@@ -159,12 +183,12 @@ export default {
       this.draft = event
         ? {
             title: event.title,
-            kind: event.kind,
+            color: event.color,
             from: event.from,
             to: event.to,
             notes: event.notes,
           }
-        : { title: '', kind: 'holiday', from: this.date, to: this.date, notes: '' };
+        : { title: '', color: DEFAULT_EVENT_COLOR, from: this.date, to: this.date, notes: '' };
       this.clearPreview();
       this.dropped = false;
       this.sure = false;
@@ -202,7 +226,7 @@ export default {
       this.$emit('save', {
         id: this.event ? this.event.id : '',
         title: this.draft.title.trim(),
-        kind: this.draft.kind,
+        color: this.draft.color,
         from: this.draft.from,
         to: this.draft.to,
         notes: this.draft.notes.trim(),
@@ -217,49 +241,47 @@ export default {
 <style lang="scss" scoped>
 // The dialog is drawn outside the page (bootstrap moves it to the body), so it has none of
 // the page's --ov- colours: it uses bootstrap's, which every FocusFrog style themes.
-.ove-kinds {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.4rem;
-  margin-bottom: 1rem;
+.ove-color-name {
+  margin-left: 0.5rem;
+  font-weight: 600;
+  opacity: 0.65;
 }
 
-.ove-kind {
+.ove-colors {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  padding: 0.15rem 0.1rem;
+}
+
+// A round swatch; the picked one has a ring and a tick.
+.ove-color {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  gap: 0.4rem;
-  min-width: 0;
+  width: 1.9rem;
+  height: 1.9rem;
   margin: 0;
-  padding: 0.5rem 0.4rem;
-  border: 1.5px solid rgba(148, 163, 184, 0.45);
-  border-radius: 10px;
-  font-size: 0.86rem;
-  font-weight: 700;
+  border-radius: 999px;
+  background: var(--swatch);
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: transform 0.12s ease;
 }
 
-.ove-kind:hover,
-.ove-kind:focus-within {
-  border-color: var(--kind-color);
+.ove-color:hover,
+.ove-color:focus-within {
+  transform: scale(1.12);
 }
 
-.ove-kind--active {
-  border-color: var(--kind-color);
-  background: color-mix(in srgb, var(--kind-color) 18%, transparent);
-  box-shadow: inset 0 -3px 0 var(--kind-color);
+.ove-color--active {
+  outline: 2px solid var(--swatch);
+  outline-offset: 2px;
 }
 
-.ove-kind .fa-icon {
-  flex: 0 0 auto;
-  color: var(--kind-color);
-}
-
-.ove-kind-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ove-color-check {
+  color: var(--swatch-ink) !important;
 }
 
 .ove-dates {

@@ -1,7 +1,8 @@
-// The owner's own entries on the Calendar page: a holiday, a day trip, something to look
-// forward to. Life, not work: they have days, not hours, and can carry a photo so the year
-// shows at a glance what is coming. Synced like todos (sync/model.ts, key `lifeEvents`); the
-// photo lives in the owner's cloud only (sync/calendarPhotos.ts). Pure functions.
+// The owner's own entries on the Calendar page: a word, a colour and, if they like, a photo
+// (a holiday, a day trip, something to look forward to). Life, not work: they have days, not
+// hours, and the photo shows at a glance what is coming. Synced like todos (sync/model.ts,
+// key `lifeEvents`); the photo lives in the owner's cloud only (sync/calendarPhotos.ts). Pure
+// functions.
 import moment from 'moment';
 
 export type LifeEventKind = 'holiday' | 'trip' | 'event';
@@ -9,7 +10,10 @@ export type LifeEventKind = 'holiday' | 'trip' | 'event';
 export interface LifeEvent {
   id: string;
   title: string;
+  // Entries used to be one of three kinds, each with its colour. Kept for those entries.
   kind: LifeEventKind;
+  // The colour picked for it ("#039be5"); '' for an entry from before colours: its kind's.
+  color: string;
   // First and last day (YYYY-MM-DD), both included.
   from: string;
   to: string;
@@ -22,14 +26,33 @@ export interface LifeEvent {
 
 export const LIFE_EVENTS_KEY = 'lifeEvents';
 
-// Each kind has its own colour on the calendar.
+// The kinds entries once had, with the colour each still gives an entry without its own.
 export const LIFE_EVENT_KINDS: { value: LifeEventKind; label: string; color: string }[] = [
   { value: 'holiday', label: 'Holiday', color: '#0ea5e9' },
   { value: 'trip', label: 'Day trip', color: '#10b981' },
   { value: 'event', label: 'Event', color: '#f43f5e' },
 ];
 
+// The colours an entry can have: Google Calendar's eleven, by their names there. `ink` is
+// the colour of words written on it (dark on the light ones).
+export const EVENT_COLORS: { name: string; value: string; ink: string }[] = [
+  { name: 'Tomato', value: '#d50000', ink: '#ffffff' },
+  { name: 'Flamingo', value: '#e67c73', ink: '#1f2937' },
+  { name: 'Tangerine', value: '#f4511e', ink: '#ffffff' },
+  { name: 'Banana', value: '#f6bf26', ink: '#1f2937' },
+  { name: 'Sage', value: '#33b679', ink: '#1f2937' },
+  { name: 'Basil', value: '#0b8043', ink: '#ffffff' },
+  { name: 'Peacock', value: '#039be5', ink: '#ffffff' },
+  { name: 'Blueberry', value: '#3f51b5', ink: '#ffffff' },
+  { name: 'Lavender', value: '#7986cb', ink: '#ffffff' },
+  { name: 'Grape', value: '#8e24aa', ink: '#ffffff' },
+  { name: 'Graphite', value: '#616161', ink: '#ffffff' },
+];
+// What a new entry starts with.
+export const DEFAULT_EVENT_COLOR = '#039be5';
+
 const DATE = 'YYYY-MM-DD';
+const COLOR = /^#[0-9a-f]{6}$/;
 const PHOTO_ID = /^calendar-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const isDate = (value: unknown): value is string =>
@@ -37,6 +60,17 @@ const isDate = (value: unknown): value is string =>
 
 export function lifeEventKind(kind: unknown) {
   return LIFE_EVENT_KINDS.find(each => each.value === kind) || LIFE_EVENT_KINDS[2];
+}
+
+// The colour an entry is drawn in: its own, or the one of the kind it once had.
+export function lifeEventColor(event: Pick<LifeEvent, 'color' | 'kind'>): string {
+  return event.color || lifeEventKind(event.kind).color;
+}
+
+// The colour of words on an entry's colour.
+export function lifeEventInk(color: string): string {
+  const known = EVENT_COLORS.find(each => each.value === color);
+  return known ? known.ink : '#ffffff';
 }
 
 // The photos of events share the vision board's photo store under their own ids.
@@ -60,10 +94,12 @@ function normalizeLifeEvent(value: unknown): LifeEvent | null {
   // An end before the start is a slip of the hand: it becomes a single day.
   const to = isDate(event.to) && event.to >= event.from ? event.to : event.from;
   const createdAt = typeof event.createdAt === 'string' ? event.createdAt : '';
-  return {
+  const color = typeof event.color === 'string' ? event.color.toLowerCase() : '';
+  const known: LifeEvent = {
     id,
     title,
     kind: lifeEventKind(event.kind).value,
+    color: COLOR.test(color) ? color : '',
     from: event.from,
     to,
     photoId: isCalendarPhotoId(event.photoId) ? event.photoId : '',
@@ -71,6 +107,17 @@ function normalizeLifeEvent(value: unknown): LifeEvent | null {
     createdAt,
     updatedAt: typeof event.updatedAt === 'string' ? event.updatedAt : createdAt,
   };
+  // What a later version of the app adds to an entry is kept (after the fields above, in a
+  // fixed order), not dropped on the way back to the cloud.
+  const extras = event as Record<string, unknown>;
+  const kept = known as unknown as Record<string, unknown>;
+  Object.keys(extras)
+    .filter(key => !(key in known))
+    .sort()
+    .forEach(key => {
+      kept[key] = extras[key];
+    });
+  return known;
 }
 
 // What was stored, read safely, in the order of the calendar.
@@ -93,6 +140,19 @@ export function mergeLifeEvents(local: LifeEvent[], server: LifeEvent[]): LifeEv
     if (!known || event.updatedAt >= known.updatedAt) newest.set(event.id, event);
   });
   return normalizeLifeEvents(Array.from(newest.values()));
+}
+
+// A copy of the app from before entries had colours saves them back without one, and the
+// cloud's copy then lacks it. This device's own copy still knows the colour of an entry that
+// has not changed since (the same updatedAt): it is put back.
+export function restoreColors(cloud: LifeEvent[], local: LifeEvent[]): LifeEvent[] {
+  const known = new Map(local.map(event => [event.id, event]));
+  return cloud.map(event => {
+    const mine = known.get(event.id);
+    return !event.color && mine && mine.color && mine.updatedAt === event.updatedAt
+      ? { ...event, color: mine.color }
+      : event;
+  });
 }
 
 export function lifeEventDays(event: Pick<LifeEvent, 'from' | 'to'>): number {

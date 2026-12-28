@@ -286,7 +286,7 @@ Only the owner account can read or write anything (`firebase/firestore.rules`). 
 | --- | --- | --- |
 | `todos`, `todoProjects`, `timeBlocks`, `manualWork` | One document per item; deletes kept as tombstones | Mac and phone |
 | `visionItems`, `visionImages` | Dreams with their order; photos at most 1280 px | Mac and phone |
-| `lifeEvents` | The Calendar's own entries (holidays, day trips, events). Their photos are in `visionImages` as `calendar-…`, at most 1600 px, and only there | Mac and phone |
+| `lifeEvents` | The Calendar's own entries (a word, a colour, a photo). Their photos are in `visionImages` as `calendar-…`, at most 1600 px, and only there | Mac and phone |
 | `state` | Day plan, frog, shared settings | Mac and phone |
 | `days`, `weeks` | Daily and weekly work sums | Mac |
 
