@@ -296,20 +296,19 @@ export function calendarImport(
 export const isBirthdayCalendar = (calendar: CalendarInfo) =>
   /birthday|geburtstag/i.test(calendar.title);
 
-// The choice for each calendar, by its id. Once the Mac has the calendars of the owner's own
-// account (the address they sign in with), those are the ones wanted: of the others only the
-// birthdays are taken, unless chosen otherwise.
+// The choice for each calendar, by its id. The calendars of the owner's own account (the
+// address they sign in with) are the ones wanted: of the others only the birthdays are taken,
+// unless chosen otherwise.
 export function importsFor(
   calendars: CalendarInfo[],
   choices: Record<string, CalendarImport>,
   email = ''
 ): Record<string, CalendarImport> {
-  const hasOwn = calendars.some(calendar => isCalendarOf(calendar, email));
   return Object.fromEntries(
     calendars.map(calendar => {
       const start = calendarImport(calendar, choices);
       const other =
-        hasOwn &&
+        Boolean(email) &&
         !choices[calendar.id] &&
         !isCalendarOf(calendar, email) &&
         !isBirthdayCalendar(calendar);

@@ -14,6 +14,7 @@ import {
   lifeBands,
   monthKeyDates,
   overviewDays,
+  overviewFilters,
   overviewStats,
 } from '../../src/util/calendarOverview';
 import type { LifeEvent } from '../../src/util/lifeEvents';
@@ -113,7 +114,7 @@ describe('birthdays', () => {
     expect(overviewStats(Object.values(days))).toMatchObject({ birthdays: 1, own: 0 });
   });
 
-  test('once the own account is there, the others give only their birthdays', () => {
+  test('only the own account is imported whole, the others give their birthdays', () => {
     const calendars = [
       { id: 'mine', title: 'me@example.com', color: '', source: 'Google' },
       { id: 'work', title: 'Work', color: '', source: 'Exchange' },
@@ -124,11 +125,18 @@ describe('birthdays', () => {
       work: 'birthdays',
       chosen: 'all',
     });
-    // Until then nothing changes.
-    expect(importsFor(calendars.slice(1), {}, 'me@example.com')).toEqual({
-      work: 'all',
-      chosen: 'all',
-    });
+    // Also while the own account is not on this Mac: the others have no switch and no colour
+    // in the key then.
+    const others = calendars.slice(1);
+    const imports = importsFor(others, {}, 'me@example.com');
+    expect(imports).toEqual({ work: 'birthdays', chosen: 'birthdays' });
+    expect(overviewFilters(others, imports).map(filter => filter.label)).toEqual([
+      'Birthdays',
+      'Todos',
+      'Days off',
+    ]);
+    // Signed out, nobody's account is known: all are taken.
+    expect(importsFor(others, {})).toEqual({ work: 'all', chosen: 'all' });
   });
 });
 
