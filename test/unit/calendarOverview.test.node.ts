@@ -479,7 +479,8 @@ describe('own entries: a word, a colour, a photo', () => {
   });
 
   test('can be switched off, and are counted once each', () => {
-    expect(overviewStats(Object.values(days))).toMatchObject({ own: 2, events: 5 });
+    // The workdays of the holiday are days off, the hike is none.
+    expect(overviewStats(Object.values(days))).toMatchObject({ own: 2, events: 5, daysOff: 9 });
     const hidden = overviewDays(
       august,
       sources({

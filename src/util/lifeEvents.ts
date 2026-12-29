@@ -25,6 +25,8 @@ export interface LifeEvent {
 }
 
 export const LIFE_EVENTS_KEY = 'lifeEvents';
+// This device's copy of them (localStorage), kept by the Calendar page.
+export const LIFE_EVENTS_LOCAL_KEY = 'focusfrog.lifeEvents.v1';
 
 // The kinds entries once had, with the colour each gives an entry without its own.
 export const LIFE_EVENT_KINDS: { value: LifeEventKind; label: string; color: string }[] = [

@@ -106,6 +106,7 @@ import {
   OverviewItemKind,
   todosLabel,
 } from '~/util/calendarOverview';
+import { holidayDaysLabel, holidayEventDays } from '~/util/holidayCount';
 import { LifeEvent, lifeEventInk, lifeEventWhen } from '~/util/lifeEvents';
 
 const KINDS: Record<OverviewItemKind, { label: string; icon: string }> = {
@@ -174,6 +175,8 @@ export default {
               when: [
                 event ? (item.birthday ? 'Every year' : lifeEventWhen(event)) : '',
                 item.spanDays > 1 ? item.time : '',
+                // What a holiday costs of the year's days.
+                event ? holidayDaysLabel(holidayEventDays(event).length) : '',
               ]
                 .filter(Boolean)
                 .join(' · '),

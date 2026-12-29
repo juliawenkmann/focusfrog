@@ -232,7 +232,8 @@ export interface OverviewSources {
   imports: Record<string, CalendarImport>;
   // What the page's filters hide: the keys of overviewFilters.
   hidden: string[];
-  // The days off (see util/timeOff).
+  // The days off (see util/timeOff), but for those of own Holiday entries, which say it
+  // themselves.
   holidays: Set<string>;
   // Today, and when a day starts ("04:00"): a todo finished at 01:00 was done the day before.
   todayKey: string;
@@ -931,7 +932,7 @@ export interface OverviewStats {
   // Todos due, and todos done.
   todos: number;
   done: number;
-  // Feiertage on weekdays, and holidays.
+  // Feiertage on weekdays, and holidays: also the workdays of an own Holiday entry.
   daysOff: number;
 }
 
@@ -955,7 +956,8 @@ export function overviewStats(days: OverviewDay[]): OverviewStats {
       else todos.add(item.key);
     });
     const weekday = day(each.date).isoWeekday() <= 5;
-    if (each.holiday || (each.feiertag && weekday)) stats.daysOff += 1;
+    const away = each.items.some(item => item.filter === `${FILTER_LIFE}:Holiday`);
+    if (each.holiday || (weekday && (each.feiertag || away))) stats.daysOff += 1;
   });
   stats.todos = todos.size;
   stats.own = own.size;

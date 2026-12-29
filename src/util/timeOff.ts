@@ -87,10 +87,21 @@ export function weekdayFeiertag(date: string): string {
   return isWeekday(date) ? feiertage(Number(date.slice(0, 4)))[date] || '' : '';
 }
 
+// The days between two dates (both included) that cost a holiday: no weekends, no Feiertage.
+export function workdaysBetween(from: string, to: string): string[] {
+  const dates: string[] = [];
+  const last = moment(to, DATE);
+  for (let cursor = moment(from, DATE); cursor.isSameOrBefore(last); cursor.add(1, 'day')) {
+    const date = cursor.format(DATE);
+    if (isWeekday(date) && !weekdayFeiertag(date)) dates.push(date);
+  }
+  return dates;
+}
+
 export interface HolidayDay {
   date: string;
-  // detected: from the hours. added: by hand.
-  source: 'detected' | 'added';
+  // detected: from the hours. added: by hand. calendar: from a Holiday entry of the Calendar.
+  source: 'detected' | 'added' | 'calendar';
   counted: boolean;
 }
 
@@ -98,6 +109,8 @@ export interface HolidayInput {
   days: Record<string, DaySum>;
   manualEntries: ManualWorkEntry[];
   choices: HolidayChoices;
+  // The days of the Calendar's Holiday entries (util/holidayCount.ts), workdays only.
+  calendar?: string[];
   todayKey: string;
   startOfDay: string;
 }
@@ -134,6 +147,10 @@ export function holidayDays(input: HolidayInput): HolidayDay[] {
       found.set(day.date, { date: day.date, source: 'detected', counted });
     }
   });
+  // Last, so that taking such a day out is remembered as a choice: the entry stays as it is.
+  (input.calendar || []).forEach(date => {
+    found.set(date, { date, source: 'calendar', counted: !notCounted.has(date) });
+  });
   return Array.from(found.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -149,14 +166,10 @@ export function toggleHolidayDay(choices: HolidayChoices, day: HolidayDay): Holi
 export function addHolidayRange(choices: HolidayChoices, from: string, to: string): HolidayChoices {
   const added = new Set(choices.added);
   const notCounted = new Set(choices.notCounted);
-  const last = moment(to, DATE);
-  for (let cursor = moment(from, DATE); cursor.isSameOrBefore(last); cursor.add(1, 'day')) {
-    const date = cursor.format(DATE);
-    if (isWeekday(date) && !weekdayFeiertag(date)) {
-      added.add(date);
-      notCounted.delete(date);
-    }
-  }
+  workdaysBetween(from, to).forEach(date => {
+    added.add(date);
+    notCounted.delete(date);
+  });
   return { added: Array.from(added).sort(), notCounted: Array.from(notCounted).sort() };
 }
 

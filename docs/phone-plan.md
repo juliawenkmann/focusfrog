@@ -171,3 +171,8 @@ mirror; the cloud is added alongside. Before the first upload, a snapshot of
    tests clear the emulator's data.
 5. The service worker precaches every prefetched chunk, Mac-only pages included (about
    5 MB of JS); trim if the phone's first load feels slow.
+- 2026-12-29 — The Calendar's own Holiday entries count as holidays (`util/holidayCount.ts`): their
+  workdays without Feiertage, on the Hours page together with the days added there and the
+  weekdays with under 1 hour of work, on the Calendar page (taken, to come, left of the year in
+  view) only what was entered. Nothing is written for it: a day taken out on the Hours page goes
+  to `holidayData.notCounted` as before.

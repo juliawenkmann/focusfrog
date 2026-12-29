@@ -166,6 +166,7 @@ div.time-dashboard(:class="dashboardThemeClass")
         div.section-label Holidays {{ holidayYear }}
         h5.mb-0 {{ holidaysUsed }} of {{ holidaysPerYear }} days used
         div.balance-note(v-if="holidaysPlanned > 0") {{ holidaysPlanned }} more planned
+        div.balance-note(v-if="holidaysSeen > 0") {{ holidaysSeen }} of the used days you did not enter: they are weekdays with under 1 hour of work
       div.balance-status(:class="holidaysLeft < 0 ? 'balance-life-heavy' : 'balance-even'")
         | {{ holidaysLeft < 0 ? -holidaysLeft + ' over' : holidaysLeft + ' left' }}
     div.holiday-tiles(aria-hidden="true")
@@ -181,7 +182,7 @@ div.time-dashboard(:class="dashboardThemeClass")
         @click="toggleHoliday(day)"
       ) {{ formatHolidayDate(day.date) }}
     div.balance-note
-      | A weekday counts as a holiday once it is over and you worked under 1 hour. Feiertage don't use up holidays. Tap a day above if it is wrong.
+      | The Holiday entries of your Calendar count by themselves. Any other weekday counts once it is over and you worked under 1 hour. Feiertage don't use up holidays. Tap a day above if it is wrong.
     div.balance-details
       span(v-if="nextFeiertag") Next Feiertag: {{ nextFeiertag.name }}, {{ formatHolidayDate(nextFeiertag.date) }}
       span(v-if="feiertageLeft > 0") {{ feiertageLeft }} more on a weekday this year
@@ -416,9 +417,12 @@ import {
 } from '~/util/focusfrogStorage';
 import { IS_CLOUD_BUILD } from '~/sync/config';
 import { onDaySumsSent } from '~/sync/daySums';
+import { peekLifeEvents } from '~/sync/ownEntries';
 import { connectMac, macBridge } from '~/sync/macBridge';
 import { currentDaySums, DAY_SUMS_KEY, daySummary, hoursInRange } from '~/util/daySums';
 import type { DaySum } from '~/util/daySums';
+import { calendarHolidays, countHolidays, enteredHolidays } from '~/util/holidayCount';
+import type { LifeEvent } from '~/util/lifeEvents';
 import {
   addHolidayRange,
   balancedSeconds,
@@ -685,6 +689,8 @@ export default {
       cloudRecordingStart: '',
       // The Mac's sums per day, on both devices: they tell which days were holidays.
       dayHistory: {} as Record<string, DaySum>,
+      // The Calendar's own entries: its holidays count here too.
+      ownEntries: [] as LifeEvent[],
       holidayFrom: '',
       holidayTo: '',
       holidaysPerYear: HOLIDAYS_PER_YEAR,
@@ -771,6 +777,7 @@ export default {
         days: this.dayHistory,
         manualEntries: this.manualWorkEntries,
         choices: normalizeHolidayChoices(this.settingsStore.holidayData),
+        calendar: calendarHolidays(this.ownEntries),
         todayKey: this.todayKey(),
         startOfDay: this.settingsStore.startOfDay,
       });
@@ -799,6 +806,16 @@ export default {
     },
     holidaysPlanned(): number {
       return this.holidaysThisYear.filter(day => day.counted && day.date > this.todayKey()).length;
+    },
+    // Those of the used days that were not entered, only seen from the hours.
+    holidaysSeen(): number {
+      const choices = normalizeHolidayChoices(this.settingsStore.holidayData);
+      const entered = countHolidays(
+        enteredHolidays(this.ownEntries, choices),
+        this.holidayYear,
+        this.todayKey()
+      );
+      return this.holidaysUsed - entered.taken;
     },
     holidaysLeft(): number {
       return HOLIDAYS_PER_YEAR - this.holidaysUsed - this.holidaysPlanned;
@@ -1515,6 +1532,8 @@ export default {
     // The sums the Mac sent. On the phone its latest day also tells the devices, the time
     // it was sent and the start of recording.
     async loadDayHistory(): Promise<Record<string, DaySum>> {
+      // Not waited for: the hours do not depend on it (freeDaysKey tells when they do).
+      void this.loadOwnEntries();
       const days = currentDaySums((await peekStoredValue(DAY_SUMS_KEY)).value);
       this.dayHistory = days;
       if (IS_CLOUD_BUILD) {
@@ -1524,6 +1543,10 @@ export default {
         this.cloudRecordingStart = latest?.recordingStart || '';
       }
       return days;
+    },
+
+    async loadOwnEntries() {
+      this.ownEntries = await peekLifeEvents();
     },
 
     formatHolidayDate(date: string): string {
@@ -2674,7 +2697,8 @@ export default {
   border: 1px solid var(--work-color);
   border-radius: 999px;
   background: rgba(5, 150, 105, 0.12);
-  color: inherit;
+  /* dark.css gives every button light text, also on the bright style. */
+  color: inherit !important;
   font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;

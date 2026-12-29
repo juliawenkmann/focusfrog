@@ -114,6 +114,7 @@ import { prepareCalendarPhoto } from '~/sync/calendarPhotos';
 import { ListedBirthday, newBirthdays, readBirthdayList } from '~/util/birthdays';
 import { BIRTHDAY_COLOR } from '~/util/calendarOverview';
 import { base64ToBlob } from '~/util/imageResize';
+import { holidayDaysLabel, holidayEventDays } from '~/util/holidayCount';
 import {
   DEFAULT_EVENT_COLOR,
   EVENT_COLORS,
@@ -206,9 +207,13 @@ export default {
       const days = lifeEventDays(this.draft);
       const first = moment(this.draft.from, DATE);
       const last = moment(this.draft.to, DATE);
-      return days === 1
-        ? first.format('dddd, MMMM D, YYYY')
-        : `${days} days: ${first.format('ddd, MMM D')} to ${last.format('ddd, MMM D, YYYY')}`;
+      const when =
+        days === 1
+          ? first.format('dddd, MMMM D, YYYY')
+          : `${days} days: ${first.format('ddd, MMM D')} to ${last.format('ddd, MMM D, YYYY')}`;
+      // What a holiday costs of the year's days.
+      const cost = holidayDaysLabel(holidayEventDays(this.draft).length);
+      return cost ? `${when} · ${cost}` : when;
     },
     shownPhoto(): string {
       if (this.preview) return this.preview;

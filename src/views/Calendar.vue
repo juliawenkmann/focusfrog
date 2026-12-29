@@ -42,10 +42,16 @@ div.ov-page(:class="'ov-page--' + mode")
           @click="setMode(option.value)"
         ) {{ option.text }}
 
-  div.ov-stats(v-if="statTiles.length > 0" aria-label="In view")
+  div.ov-stats(v-if="statTiles.length > 0 || holidayTile" aria-label="In view")
     div.ov-stat(v-for="tile in statTiles" :key="tile.label" :class="'ov-stat--' + tile.tone")
       span.ov-stat-value {{ tile.value }}
       span.ov-stat-label {{ tile.label }}
+    //- The holiday days of the whole year, from the Holiday entries: taken, to come, left.
+    div.ov-stat.ov-stat--holiday(v-if="holidayTile" :title="holidayTile.title")
+      span.ov-stat-label {{ holidayTile.label }}
+      span.ov-stat-part(v-for="part in holidayTile.parts" :key="part.label")
+        span.ov-stat-value {{ part.value }}
+        span.ov-stat-label {{ part.label }}
 
   //- What to show. A click hides or shows one; "only" shows it alone (only the birthdays).
   div.ov-filters(role="group" aria-label="Show on the calendar")
@@ -239,7 +245,14 @@ import {
   saveStoredValue,
 } from '~/util/focusfrogStorage';
 import {
+  calendarHolidays,
+  countHolidays,
+  enteredHolidays,
+  holidayCountLines,
+} from '~/util/holidayCount';
+import {
   LIFE_EVENTS_KEY,
+  LIFE_EVENTS_LOCAL_KEY,
   LifeEvent,
   lifeEventDays,
   lifeEventWhen,
@@ -252,6 +265,7 @@ import {
   creditedHolidays,
   freeDayLabel,
   holidayDays,
+  HOLIDAYS_PER_YEAR,
   normalizeHolidayChoices,
 } from '~/util/timeOff';
 import type { HolidayDay } from '~/util/timeOff';
@@ -279,7 +293,7 @@ const HIDDEN_CALENDARS_STORAGE_KEY = 'focusfrog.timeBlocks.hiddenCalendars';
 // This device's copy of the own entries, and whether it holds changes that neither the cloud
 // nor FocusFrog's server took (signed out on the hosted site): they are then kept, not
 // replaced, when the cloud's copy arrives.
-const LIFE_EVENTS_STORAGE_KEY = 'focusfrog.lifeEvents.v1';
+const LIFE_EVENTS_STORAGE_KEY = LIFE_EVENTS_LOCAL_KEY;
 const LIFE_EVENTS_UNSENT_KEY = 'focusfrog.lifeEvents.unsent';
 // Below this the calendar is not stretched to the window's edge (the page scrolls).
 const MIN_FIT_HEIGHT = 380;
@@ -450,6 +464,7 @@ export default {
         days: this.daySums,
         manualEntries: this.manualWork,
         choices: normalizeHolidayChoices(this.holidayData),
+        calendar: calendarHolidays(this.events),
         todayKey: this.todayKey,
         startOfDay: this.startOfDay,
       });
@@ -465,7 +480,9 @@ export default {
         imports: this.imports,
         hidden: this.hidden,
         holidays: new Set(
-          (this.holidayList as HolidayDay[]).filter(each => each.counted).map(each => each.date)
+          (this.holidayList as HolidayDay[])
+            .filter(each => each.counted && each.source !== 'calendar')
+            .map(each => each.date)
         ),
         todayKey: this.todayKey,
         startOfDay: this.startOfDay,
@@ -574,6 +591,41 @@ export default {
           : []),
       ];
       return tiles;
+    },
+    // The holiday days of the year in view, whatever part of it is shown. Nothing for a year
+    // gone by without any.
+    holidayTile() {
+      const year = (this.selected as string).slice(0, 4);
+      const now = (this.todayKey as string).slice(0, 4);
+      const choices = normalizeHolidayChoices(this.holidayData);
+      const dates = enteredHolidays(this.events, choices);
+      const { taken, toCome, left } = countHolidays(dates, year, this.todayKey);
+      if (year < now && taken === 0) return null;
+      const lines = holidayCountLines(this.events, choices, year);
+      // Weekdays that only look like holidays (hardly any work): marked as such in the
+      // calendar, but not counted, since they were not entered.
+      const entered = new Set(dates);
+      const seen = (this.holidayList as HolidayDay[]).filter(
+        each => each.counted && each.date.startsWith(`${year}-`) && !entered.has(each.date)
+      ).length;
+      return {
+        label: `Holiday days ${year}`,
+        parts: [
+          ...(year <= now ? [{ value: taken, label: 'taken' }] : []),
+          ...(year >= now ? [{ value: toCome, label: 'to come' }] : []),
+          left < 0
+            ? { value: -left, label: `over ${HOLIDAYS_PER_YEAR}` }
+            : { value: left, label: `of ${HOLIDAYS_PER_YEAR} left` },
+          ...(seen > 0 ? [{ value: seen, label: 'not entered' }] : []),
+        ],
+        title: [
+          'Counted from your Holiday entries. Weekends and Feiertage cost none.',
+          ...lines,
+          ...(seen > 0
+            ? [`Not entered, so not counted: ${seen} weekdays with under 1 hour of work`]
+            : []),
+        ].join('\n'),
+      };
     },
     title(): string {
       return overviewTitle(this.mode, this.selected);
@@ -1298,8 +1350,23 @@ html[data-dashboard-theme='contrast'].ff-black-flower .ov-page {
   --stat-color: var(--ov-off);
 }
 
-.ov-stat--life {
+.ov-stat--life,
+.ov-stat--holiday {
   --stat-color: var(--ov-life);
+}
+
+// Several numbers in one tile: on a phone it breaks between them, not within one.
+.ov-stat--holiday {
+  flex-wrap: wrap;
+  gap: 0.1rem 0.55rem;
+  border-radius: 1.1rem;
+}
+
+.ov-stat-part {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  white-space: nowrap;
 }
 
 .ov-stat-value {
