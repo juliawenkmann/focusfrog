@@ -87,10 +87,11 @@ describe('the count of a year', () => {
   });
 
   test('says what it is made of', () => {
-    const choices = { added: ['2027-01-04', '2027-07-05'], notCounted: [] };
+    // One day of the lake was taken out on the Hours page.
+    const choices = { added: ['2027-01-04', '2027-07-05'], notCounted: ['2027-05-24'] };
     expect(holidayCountLines(events, choices, '2027')).toEqual([
       'Alps, Dec 28 – Jan 5: 2',
-      'Lake, May 22 – May 30: 4',
+      'Lake, May 22 – May 30: 3',
       'Added on the Hours page: 1',
     ]);
     expect([0, 1, 4].map(holidayDaysLabel)).toEqual(['', '1 holiday day', '4 holiday days']);
@@ -98,26 +99,19 @@ describe('the count of a year', () => {
 });
 
 describe('the Hours page', () => {
-  const input = {
-    days: {},
-    manualEntries: [],
-    choices: NO_HOLIDAY_CHOICES,
-    calendar: calendarHolidays([entry('Lake', '2027-05-24', '2027-05-25')]),
-    todayKey: '2027-05-30',
-    startOfDay: '04:00',
-  };
+  const calendar = calendarHolidays([entry('Lake', '2027-05-24', '2027-05-25')]);
 
   test('counts the entries by themselves; a day can be taken out and put back', () => {
-    const days = holidayDays(input);
+    const days = holidayDays(NO_HOLIDAY_CHOICES, calendar);
     expect(days).toEqual([
       { date: '2027-05-24', source: 'calendar', counted: true },
       { date: '2027-05-25', source: 'calendar', counted: true },
     ]);
     // Also one that was added by hand before.
     const both = { ...NO_HOLIDAY_CHOICES, added: ['2027-05-24'] };
-    const choices = toggleHolidayDay(both, holidayDays({ ...input, choices: both })[0]);
+    const choices = toggleHolidayDay(both, holidayDays(both, calendar)[0]);
     expect(choices).toEqual({ added: [], notCounted: ['2027-05-24'] });
-    const [first] = holidayDays({ ...input, choices });
+    const [first] = holidayDays(choices, calendar);
     expect(first.counted).toBe(false);
     expect(toggleHolidayDay(choices, first)).toEqual(NO_HOLIDAY_CHOICES);
   });

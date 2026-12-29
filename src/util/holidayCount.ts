@@ -3,7 +3,7 @@
 // Feiertage cost none (util/timeOff.ts). Pure functions.
 import moment from 'moment';
 import { LifeEvent, lifeEventMeaning } from '~/util/lifeEvents';
-import { HolidayChoices, HOLIDAYS_PER_YEAR, workdaysBetween } from '~/util/timeOff';
+import { HolidayChoices, holidayDays, HOLIDAYS_PER_YEAR, workdaysBetween } from '~/util/timeOff';
 
 export const isHolidayEvent = (event: Pick<LifeEvent, 'color' | 'kind'>) =>
   lifeEventMeaning(event) === 'Holiday';
@@ -17,13 +17,10 @@ export const calendarHolidays = (events: LifeEvent[]): string[] =>
   Array.from(new Set(events.flatMap(holidayEventDays))).sort();
 
 // Every holiday day entered, but for those the owner said were none (on the Hours page).
-export function enteredHolidays(events: LifeEvent[], choices: HolidayChoices): string[] {
-  const added = choices.added.flatMap(date => workdaysBetween(date, date));
-  const none = new Set(choices.notCounted);
-  return Array.from(new Set([...calendarHolidays(events), ...added]))
-    .filter(date => !none.has(date))
-    .sort();
-}
+export const enteredHolidays = (events: LifeEvent[], choices: HolidayChoices): string[] =>
+  holidayDays(choices, calendarHolidays(events))
+    .filter(day => day.counted)
+    .map(day => day.date);
 
 export interface HolidayCount {
   // Up to today, and after it.
@@ -52,13 +49,15 @@ export function holidayCountLines(
 ): string[] {
   const label = (date: string) => moment(date, 'YYYY-MM-DD').format('MMM D');
   const known = new Set(calendarHolidays(events));
+  const none = new Set(choices.notCounted);
   const added = enteredHolidays(events, choices).filter(
     date => date.startsWith(`${year}-`) && !known.has(date)
   ).length;
   const lines = events
     .map(event => ({
       event,
-      days: holidayEventDays(event).filter(date => date.startsWith(`${year}-`)).length,
+      days: holidayEventDays(event).filter(date => date.startsWith(`${year}-`) && !none.has(date))
+        .length,
     }))
     .filter(({ days }) => days > 0)
     .map(({ event, days }) => {

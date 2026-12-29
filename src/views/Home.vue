@@ -166,7 +166,6 @@ div.time-dashboard(:class="dashboardThemeClass")
         div.section-label Holidays {{ holidayYear }}
         h5.mb-0 {{ holidaysUsed }} of {{ holidaysPerYear }} days used
         div.balance-note(v-if="holidaysPlanned > 0") {{ holidaysPlanned }} more planned
-        div.balance-note(v-if="holidaysSeen > 0") {{ holidaysSeen }} of the used days you did not enter: they are weekdays with under 1 hour of work
       div.balance-status(:class="holidaysLeft < 0 ? 'balance-life-heavy' : 'balance-even'")
         | {{ holidaysLeft < 0 ? -holidaysLeft + ' over' : holidaysLeft + ' left' }}
     div.holiday-tiles(aria-hidden="true")
@@ -182,7 +181,7 @@ div.time-dashboard(:class="dashboardThemeClass")
         @click="toggleHoliday(day)"
       ) {{ formatHolidayDate(day.date) }}
     div.balance-note
-      | The Holiday entries of your Calendar count by themselves. Any other weekday counts once it is over and you worked under 1 hour. Feiertage don't use up holidays. Tap a day above if it is wrong.
+      | Counted from the Holiday entries in your Calendar and the days you add here. Weekends and Feiertage don't use up holidays. Tap a day above if it is wrong.
     div.balance-details
       span(v-if="nextFeiertag") Next Feiertag: {{ nextFeiertag.name }}, {{ formatHolidayDate(nextFeiertag.date) }}
       span(v-if="feiertageLeft > 0") {{ feiertageLeft }} more on a weekday this year
@@ -416,12 +415,11 @@ import {
   saveStoredValue,
 } from '~/util/focusfrogStorage';
 import { IS_CLOUD_BUILD } from '~/sync/config';
-import { onDaySumsSent } from '~/sync/daySums';
 import { peekLifeEvents } from '~/sync/ownEntries';
 import { connectMac, macBridge } from '~/sync/macBridge';
 import { currentDaySums, DAY_SUMS_KEY, daySummary, hoursInRange } from '~/util/daySums';
 import type { DaySum } from '~/util/daySums';
-import { calendarHolidays, countHolidays, enteredHolidays } from '~/util/holidayCount';
+import { calendarHolidays } from '~/util/holidayCount';
 import type { LifeEvent } from '~/util/lifeEvents';
 import {
   addHolidayRange,
@@ -687,8 +685,6 @@ export default {
       // Opened on the Mac, this page sends the Mac's hours itself (sync/macBridge.ts).
       macBridge,
       cloudRecordingStart: '',
-      // The Mac's sums per day, on both devices: they tell which days were holidays.
-      dayHistory: {} as Record<string, DaySum>,
       // The Calendar's own entries: its holidays count here too.
       ownEntries: [] as LifeEvent[],
       holidayFrom: '',
@@ -773,14 +769,10 @@ export default {
       );
     },
     holidays(): HolidayDay[] {
-      return holidayDays({
-        days: this.dayHistory,
-        manualEntries: this.manualWorkEntries,
-        choices: normalizeHolidayChoices(this.settingsStore.holidayData),
-        calendar: calendarHolidays(this.ownEntries),
-        todayKey: this.todayKey(),
-        startOfDay: this.settingsStore.startOfDay,
-      });
+      return holidayDays(
+        normalizeHolidayChoices(this.settingsStore.holidayData),
+        calendarHolidays(this.ownEntries)
+      );
     },
     creditedHolidayDates(): Set<string> {
       return creditedHolidays(this.holidays);
@@ -806,16 +798,6 @@ export default {
     },
     holidaysPlanned(): number {
       return this.holidaysThisYear.filter(day => day.counted && day.date > this.todayKey()).length;
-    },
-    // Those of the used days that were not entered, only seen from the hours.
-    holidaysSeen(): number {
-      const choices = normalizeHolidayChoices(this.settingsStore.holidayData);
-      const entered = countHolidays(
-        enteredHolidays(this.ownEntries, choices),
-        this.holidayYear,
-        this.todayKey()
-      );
-      return this.holidaysUsed - entered.taken;
     },
     holidaysLeft(): number {
       return HOLIDAYS_PER_YEAR - this.holidaysUsed - this.holidaysPlanned;
@@ -1261,17 +1243,7 @@ export default {
       await this.loadSummary();
       return;
     }
-    this.$once(
-      'hook:beforeDestroy',
-      onDaySumsSent(days => {
-        this.dayHistory = currentDaySums(days);
-      })
-    );
-    await Promise.all([
-      this.loadServerManualWorkEntries(),
-      this.bucketsStore.ensureLoaded(),
-      this.loadDayHistory(),
-    ]);
+    await Promise.all([this.loadServerManualWorkEntries(), this.bucketsStore.ensureLoaded()]);
     this.supportedHosts = enabledWorkReportHosts(this.bucketsStore.buckets || []);
     await this.loadSummary();
     this.ensureWeeklySummaries().catch(err => {
@@ -1480,6 +1452,8 @@ export default {
       // overwrite its numbers, errors or loading state.
       const loadId = ++this.summaryLoadId;
       const isStale = () => loadId !== this.summaryLoadId;
+      // Not waited for: when it brings new free days, the summary is made again (freeDaysKey).
+      void this.loadOwnEntries();
       this.error = '';
       if (quiet !== true) {
         this.summary = null;
@@ -1529,13 +1503,10 @@ export default {
       }
     },
 
-    // The sums the Mac sent. On the phone its latest day also tells the devices, the time
-    // it was sent and the start of recording.
+    // The sums the Mac sent, for the phone: the latest day also tells the devices, the time it
+    // was sent and the start of recording.
     async loadDayHistory(): Promise<Record<string, DaySum>> {
-      // Not waited for: the hours do not depend on it (freeDaysKey tells when they do).
-      void this.loadOwnEntries();
       const days = currentDaySums((await peekStoredValue(DAY_SUMS_KEY)).value);
-      this.dayHistory = days;
       if (IS_CLOUD_BUILD) {
         const latest = Object.values(days).sort((a, b) => b.date.localeCompare(a.date))[0];
         this.cloudHosts = latest?.hosts || 0;

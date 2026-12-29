@@ -1,24 +1,20 @@
 // Holidays and Feiertage for the Hours page: which days were free, and how many of the
 // year's holidays are used. Pure functions, so the rules can be tested on their own.
 import moment from 'moment';
-import type { DaySum } from '~/util/daySums';
-import { isFinalDay } from '~/util/daySums';
-import type { ManualWorkEntry } from '~/util/workDay';
 
 export const HOLIDAYS_PER_YEAR = 30;
 // What a workday should have: 40h a week over 5 days.
 export const WORK_DAY_SECONDS = 8 * 3600;
 export const WORK_WEEK_SECONDS = 5 * WORK_DAY_SECONDS;
-// A weekday with less work than this was a holiday.
-export const HOLIDAY_WORK_LIMIT_SECONDS = 3600;
 
 const DATE = 'YYYY-MM-DD';
 
 // What the owner decided by hand; synced as a setting.
 export interface HolidayChoices {
-  // Days that are holidays anyway: before day history began, or planned.
+  // Days added on the Hours page.
   added: string[];
-  // Days detected as holidays that were not (sick, worked away from the computer, ...).
+  // Days of the Calendar's Holiday entries that were none (worked after all). Also what was
+  // taken out while weekdays without work counted by themselves: kept, but it says nothing now.
   notCounted: string[];
 }
 
@@ -100,34 +96,15 @@ export function workdaysBetween(from: string, to: string): string[] {
 
 export interface HolidayDay {
   date: string;
-  // detected: from the hours. added: by hand. calendar: from a Holiday entry of the Calendar.
-  source: 'detected' | 'added' | 'calendar';
+  // added: on the Hours page. calendar: from a Holiday entry of the Calendar.
+  source: 'added' | 'calendar';
   counted: boolean;
 }
 
-export interface HolidayInput {
-  days: Record<string, DaySum>;
-  manualEntries: ManualWorkEntry[];
-  choices: HolidayChoices;
-  // The days of the Calendar's Holiday entries (util/holidayCount.ts), workdays only.
-  calendar?: string[];
-  todayKey: string;
-  startOfDay: string;
-}
-
-// Work on a day that shows the owner worked: tracked and entered by hand. The automatic
-// daily meeting hour is not in here, or no day could ever be a holiday.
-function workedSeconds(day: DaySum, manualEntries: ManualWorkEntry[]): number {
-  return manualEntries.reduce(
-    (total, entry) => (entry.date === day.date ? total + entry.minutes * 60 : total),
-    day.workDuration
-  );
-}
-
-// Every holiday and every detected day that was excluded, by date. A day is only judged
-// once it is over and the Mac has sent its final sums; today can still become a workday.
-export function holidayDays(input: HolidayInput): HolidayDay[] {
-  const { days, manualEntries, choices, todayKey, startOfDay } = input;
+// Every holiday entered, by date, also the days of an entry that were taken out again. Only
+// what was entered: a weekday without work is no holiday by itself. `calendar` has the days of
+// the Calendar's Holiday entries (util/holidayCount.ts), workdays only.
+export function holidayDays(choices: HolidayChoices, calendar: string[]): HolidayDay[] {
   const notCounted = new Set(choices.notCounted);
   const found = new Map<string, HolidayDay>();
   choices.added.forEach(date => {
@@ -135,20 +112,8 @@ export function holidayDays(input: HolidayInput): HolidayDay[] {
       found.set(date, { date, source: 'added', counted: true });
     }
   });
-  Object.values(days).forEach(day => {
-    if (
-      day.date < todayKey &&
-      isWeekday(day.date) &&
-      !weekdayFeiertag(day.date) &&
-      isFinalDay(day, startOfDay) &&
-      workedSeconds(day, manualEntries) < HOLIDAY_WORK_LIMIT_SECONDS
-    ) {
-      const counted = !notCounted.has(day.date);
-      found.set(day.date, { date: day.date, source: 'detected', counted });
-    }
-  });
   // Last, so that taking such a day out is remembered as a choice: the entry stays as it is.
-  (input.calendar || []).forEach(date => {
+  calendar.forEach(date => {
     found.set(date, { date, source: 'calendar', counted: !notCounted.has(date) });
   });
   return Array.from(found.values()).sort((a, b) => a.date.localeCompare(b.date));

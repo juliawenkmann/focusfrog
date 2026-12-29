@@ -155,11 +155,11 @@ mirror; the cloud is added alongside. Before the first upload, a snapshot of
   Settings, Activity, Trends and the Work report stay on the Mac's page at 127.0.0.1:27180.
   Checked on the emulators: days sent this way equal the Mac page's (sums and contextKey), other
   days stay untouched, and the Mac's page opened later with an old copy keeps newer web edits.
-- 2026-12-29 — The Calendar's own Holiday entries count as holidays (`util/holidayCount.ts`): their
-  workdays without Feiertage, on the Hours page together with the days added there and the
-  weekdays with under 1 hour of work, on the Calendar page (taken, to come, left of the year in
-  view) only what was entered. Nothing is written for it: a day taken out on the Hours page goes
-  to `holidayData.notCounted` as before.
+- 2026-12-29 — Holidays are only what the user entered (their wish): the workdays, without
+  Feiertage, of the Calendar's own Holiday entries (`util/holidayCount.ts`) and the days added on
+  the Hours page. A weekday without work is no holiday by itself any more, so it is a normal
+  workday on the scale. Both pages show the same count. Nothing is written for it: a day of an
+  entry taken out on the Hours page goes to `holidayData.notCounted`.
 - After installing a new Mac app, the open FocusFrog tab must be reloaded: it keeps running
   the old code (and the old uploader's writes are refused by newer rules).
 - Later: Pomodoro on the phone (sessions in the cloud), lock the rules to the owner uid.

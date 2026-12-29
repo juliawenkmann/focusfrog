@@ -1,5 +1,3 @@
-import { DAY_SUM_VERSION } from '../../src/util/daySums';
-import type { DaySum } from '../../src/util/daySums';
 import {
   addHolidayRange,
   balancedSeconds,
@@ -17,39 +15,6 @@ import {
   weekdayFeiertag,
   withTouchingWeekends,
 } from '../../src/util/timeOff';
-
-// A day the Mac summed up after it ended.
-const day = (date: string, workMinutes: number): DaySum => ({
-  version: DAY_SUM_VERSION,
-  date,
-  hosts: 1,
-  computedAt: '2026-12-31T12:00:00.000Z',
-  contextKey: 'k',
-  activeDuration: workMinutes * 60,
-  workDuration: workMinutes * 60,
-  notWorkDuration: 0,
-  categoryDurations: [],
-});
-
-const input = (days: DaySum[], overrides = {}) => ({
-  days: Object.fromEntries(days.map(entry => [entry.date, entry])),
-  manualEntries: [],
-  choices: NO_HOLIDAY_CHOICES,
-  todayKey: '2026-11-20',
-  startOfDay: '04:00',
-  ...overrides,
-});
-
-const manual = (date: string, minutes: number) => ({
-  id: 'manual-' + date,
-  date,
-  startTime: '',
-  minutes,
-  category: ['Work'],
-  note: '',
-  createdAt: date,
-  updatedAt: date,
-});
 
 describe('Feiertage in Bavaria', () => {
   test('follow Easter (2026: April 5, 2027: March 28)', () => {
@@ -85,53 +50,32 @@ describe('Feiertage in Bavaria', () => {
   });
 });
 
-describe('a holiday taken', () => {
-  const dates = (days: DaySum[], overrides = {}) =>
-    holidayDays(input(days, overrides))
-      .filter(entry => entry.counted)
-      .map(entry => entry.date);
-
-  test('is a weekday with less than one hour of work', () => {
-    expect(dates([day('2026-11-03', 59)])).toEqual(['2026-11-03']);
-    expect(dates([day('2026-11-03', 60)])).toEqual([]);
-    expect(dates([day('2026-11-03', 0)])).toEqual(['2026-11-03']);
+describe('the holidays', () => {
+  test('are only the days entered: on the Hours page, and in the Calendar', () => {
+    expect(holidayDays(NO_HOLIDAY_CHOICES, [])).toEqual([]);
+    const choices = { added: ['2026-11-04', '2026-11-05'], notCounted: [] };
+    expect(holidayDays(choices, ['2026-11-03', '2026-11-04'])).toEqual([
+      { date: '2026-11-03', source: 'calendar', counted: true },
+      { date: '2026-11-04', source: 'calendar', counted: true },
+      { date: '2026-11-05', source: 'added', counted: true },
+    ]);
   });
 
-  test('never a weekend or a Feiertag', () => {
-    expect(dates([day('2026-11-07', 0), day('2026-11-08', 0)])).toEqual([]);
-    expect(dates([day('2026-06-04', 0)])).toEqual([]);
+  test('never have a weekend or a Feiertag among those added', () => {
+    // A Saturday, a Sunday, and Fronleichnam.
+    const added = ['2026-06-04', '2026-11-07', '2026-11-08'];
+    expect(holidayDays({ added, notCounted: [] }, [])).toEqual([]);
   });
 
-  test('manual work counts as work', () => {
-    const entries = { manualEntries: [manual('2026-11-03', 45)] };
-    expect(dates([day('2026-11-03', 20)], entries)).toEqual([]);
-    expect(dates([day('2026-11-03', 10)], entries)).toEqual(['2026-11-03']);
-  });
-
-  test('today is not judged yet, nor a day whose final sums have not arrived', () => {
-    expect(dates([day('2026-11-20', 0)])).toEqual([]);
-    const notFinal = { ...day('2026-11-03', 0), computedAt: '2026-11-03T10:00:00.000Z' };
-    expect(dates([notFinal])).toEqual([]);
-  });
-
-  test('a day without sums is unknown, not a holiday', () => {
-    expect(dates([])).toEqual([]);
-  });
-
-  test('can be excluded and brought back', () => {
-    const [detected] = holidayDays(input([day('2026-11-03', 0)]));
-    const excluded = toggleHolidayDay(NO_HOLIDAY_CHOICES, detected);
-    expect(excluded.notCounted).toEqual(['2026-11-03']);
-    const [shown] = holidayDays(input([day('2026-11-03', 0)], { choices: excluded }));
-    expect(shown.counted).toBe(false);
-    expect(toggleHolidayDay(excluded, shown).notCounted).toEqual([]);
+  test('a day taken out while the hours were judged, and not entered, says nothing', () => {
+    expect(holidayDays({ added: [], notCounted: ['2026-11-03'] }, [])).toEqual([]);
   });
 
   test('a range adds its workdays only, and a day can be removed again', () => {
     // Monday June 1 to Sunday June 7: June 4 is Fronleichnam, 6 and 7 are the weekend.
     const choices = addHolidayRange(NO_HOLIDAY_CHOICES, '2026-06-01', '2026-06-07');
     expect(choices.added).toEqual(['2026-06-01', '2026-06-02', '2026-06-03', '2026-06-05']);
-    const [first] = holidayDays(input([], { choices }));
+    const [first] = holidayDays(choices, []);
     expect(first).toEqual({ date: '2026-06-01', source: 'added', counted: true });
     expect(toggleHolidayDay(choices, first).added).not.toContain('2026-06-01');
   });
@@ -149,7 +93,7 @@ describe('a holiday taken', () => {
         added.push(date.toISOString().slice(0, 10));
       }
     }
-    const days = holidayDays(input([], { choices: { added, notCounted: [] } }));
+    const days = holidayDays({ added, notCounted: [] }, []);
     expect(days).toHaveLength(35);
     const credited = creditedHolidays(days);
     expect(credited.size).toBe(HOLIDAYS_PER_YEAR);
@@ -166,7 +110,7 @@ describe('a holiday taken', () => {
   });
 
   test('excluded days are not free', () => {
-    const credited = creditedHolidays([{ date: '2026-11-03', source: 'detected', counted: false }]);
+    const credited = creditedHolidays([{ date: '2026-11-03', source: 'calendar', counted: false }]);
     expect(credited.size).toBe(0);
   });
 });

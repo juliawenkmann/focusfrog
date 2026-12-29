@@ -34,14 +34,6 @@ let lastRun = 0;
 // Checked before each run; a run is skipped when it says no (see startDaySumUploads).
 let ready: () => Promise<boolean> = async () => true;
 
-const sentListeners = new Set<(days: Record<string, DaySum>) => void>();
-
-// The Hours page on this Mac hears about new day sums here. Returns how to stop listening.
-export function onDaySumsSent(listener: (days: Record<string, DaySum>) => void): () => void {
-  sentListeners.add(listener);
-  return () => sentListeners.delete(listener);
-}
-
 // Sums up today and every other day that needs it. Only days whose sums changed are written.
 async function uploadDaySums(): Promise<void> {
   if (running) return;
@@ -89,9 +81,7 @@ async function uploadDaySums(): Promise<void> {
       if (sums(day) !== sums(current[date])) changed[date] = day;
     });
     if (Object.keys(changed).length) {
-      const days = { ...current, ...changed };
-      void saveStoredValue(DAY_SUMS_KEY, days);
-      sentListeners.forEach(listener => listener(days));
+      void saveStoredValue(DAY_SUMS_KEY, { ...current, ...changed });
     }
   } catch (error) {
     console.warn('FocusFrog could not send today’s sums to the phone:', error);

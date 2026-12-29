@@ -29,7 +29,7 @@ export const isFinalDay = (day: DaySum, startOfDay: string) =>
 // The days to sum up. Raw events are kept for this week and the last finished one, so that
 // is as far back as anything can be queried, or as far back as the Mac was gone (no events
 // were pruned while it was). Older days keep their sums: querying them would return nothing
-// and make them look like holidays.
+// and make them look like days without work.
 export function datesToSum(
   current: Record<string, DaySum>,
   todayKey: string,

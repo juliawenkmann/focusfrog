@@ -460,14 +460,7 @@ export default {
       return yearMonths(this.selected);
     },
     holidayList(): HolidayDay[] {
-      return holidayDays({
-        days: this.daySums,
-        manualEntries: this.manualWork,
-        choices: normalizeHolidayChoices(this.holidayData),
-        calendar: calendarHolidays(this.events),
-        todayKey: this.todayKey,
-        startOfDay: this.startOfDay,
-      });
+      return holidayDays(normalizeHolidayChoices(this.holidayData), calendarHolidays(this.events));
     },
     days(): Record<string, OverviewDay> {
       return overviewDays(this.dates, {
@@ -602,12 +595,6 @@ export default {
       const { taken, toCome, left } = countHolidays(dates, year, this.todayKey);
       if (year < now && taken === 0) return null;
       const lines = holidayCountLines(this.events, choices, year);
-      // Weekdays that only look like holidays (hardly any work): marked as such in the
-      // calendar, but not counted, since they were not entered.
-      const entered = new Set(dates);
-      const seen = (this.holidayList as HolidayDay[]).filter(
-        each => each.counted && each.date.startsWith(`${year}-`) && !entered.has(each.date)
-      ).length;
       return {
         label: `Holiday days ${year}`,
         parts: [
@@ -616,14 +603,10 @@ export default {
           left < 0
             ? { value: -left, label: `over ${HOLIDAYS_PER_YEAR}` }
             : { value: left, label: `of ${HOLIDAYS_PER_YEAR} left` },
-          ...(seen > 0 ? [{ value: seen, label: 'not entered' }] : []),
         ],
         title: [
           'Counted from your Holiday entries. Weekends and Feiertage cost none.',
           ...lines,
-          ...(seen > 0
-            ? [`Not entered, so not counted: ${seen} weekdays with under 1 hour of work`]
-            : []),
         ].join('\n'),
       };
     },
