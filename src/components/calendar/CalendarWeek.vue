@@ -1,7 +1,8 @@
 <template lang="pug">
 //- A week as seven lists: everything on each day, in order. (Hour by hour is Time Blocking.)
 div.ovw-wrap
-  //- An own entry is one band across its days, with its photo. A click opens it.
+  //- An own entry is one band across its days, with its photo. A click opens it. (A deadline
+  //- of the university has a band too: a click picks its day.)
   div.ovw-bands(v-if="bands.length > 0")
     button.ovw-band(
       v-for="band in bands"
@@ -9,8 +10,8 @@ div.ovw-wrap
       type="button"
       :class="{ 'ovw-band--photo': band.photo }"
       :style="band.style"
-      :title="'Edit ' + band.title"
-      @click="$emit('edit', band.ref)"
+      :title="band.own ? 'Edit ' + band.title : band.title"
+      @click="band.own ? $emit('edit', band.ref) : $emit('select', dates[band.from])"
     )
       span.ovw-band-title {{ band.title }}
   div.ovw
@@ -49,7 +50,7 @@ div.ovw-wrap
           div.ovw-item(
             v-else
             :key="item.key"
-            :class="'ovw-item--' + item.kind"
+            :class="['ovw-item--' + item.kind, { 'ovw-item--banded': item.banded }]"
             :style="{ '--item-color': item.color }"
             :title="item.title"
           )
@@ -127,6 +128,7 @@ export default {
         return {
           key: band.key,
           ref: band.ref,
+          own: band.own,
           title: band.title,
           from: band.from,
           to: band.to,
@@ -161,7 +163,7 @@ export default {
             .filter(item => item.kind !== 'todo')
             .map(item => ({
               ...item,
-              banded: Boolean(band && item.kind === 'life' && item.ref === band.ref),
+              banded: Boolean(band && item.ref === band.ref),
             })),
           todos: (day ? day.items : []).filter(item => item.kind === 'todo'),
           todosTitle: todosLabel(day ? day.items : []),

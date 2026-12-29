@@ -79,7 +79,7 @@ describe('the dates of the university year', () => {
     const days = show({ events });
     const { shown } = pickKeyDates(monthKeyDates('2027-01-01', days), 4);
     expect(shown.map(each => each.title)).toContain('Last day to re-register (summer 2027)');
-    // The day of a birthday keeps the birthday's colour.
-    expect(dayEvent(days['2027-01-12'])).toMatchObject({ title: 'Birthday 12' });
+    // The day itself has the info's colour: everything beats a birthday.
+    expect(dayEvent(days['2027-01-12'])).toMatchObject({ color: '#3f51b5' });
   });
 });

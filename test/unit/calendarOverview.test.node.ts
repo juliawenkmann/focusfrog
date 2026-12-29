@@ -3,6 +3,7 @@ import type { CalendarEntry } from '../../src/util/calendarEntries';
 import {
   BIRTHDAY_COLOR,
   birthdayItems,
+  colorRank,
   durationLabel,
   calendarFilter,
   calendarImport,
@@ -427,6 +428,7 @@ describe('own entries: a word, a colour, a photo', () => {
       {
         key: 'garda@2027-08-03',
         ref: 'garda',
+        own: true,
         title: 'Lake Garda',
         color: '#039be5',
         photoId: 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d',
@@ -792,6 +794,151 @@ describe('planning the year', () => {
       to: '2026-12-31',
       color: '#22c55e',
     });
+  });
+});
+
+// In these the one that has to give way comes first by its name and in the list.
+describe('the colour of a day with several things on it', () => {
+  const COLORS = {
+    Holiday: '#039be5',
+    Event: '#0b8043',
+    Social: '#33b679',
+    Deadline: '#d50000',
+    Trip: '#f4511e',
+    Appointment: '#f6bf26',
+    Birthday: '#8e24aa',
+    Info: '#3f51b5',
+    Other: '#616161',
+  };
+  const own = (
+    kind: keyof typeof COLORS,
+    title: string,
+    from: string,
+    to = from,
+    photoId = ''
+  ): OverviewSources['events'][number] => ({
+    id: title,
+    title,
+    kind: 'event',
+    color: COLORS[kind],
+    from,
+    to,
+    photoId,
+    notes: '',
+    createdAt: '',
+    updatedAt: '',
+  });
+  const may = overviewDates('month', '2027-05-10');
+  const on = (extra: Partial<OverviewSources>) => overviewDays(may, sources(extra));
+  const photo = 'calendar-0b6f6e5e-2c1d-4a43-9c5b-0d7f5a1f2e3d';
+  const exam = { date: '2027-05-12', title: 'Zeugnis', kind: 'Deadline' as const };
+  const calendars = [
+    { id: 'home', title: 'Home', color: '#22c55e', source: 'iCloud' },
+    { id: 'birthdays', title: 'Birthdays', color: '#a855f7', source: 'Other' },
+  ];
+  const theirs = entry('Ada', '2027-05-12', '2027-05-13', {
+    allDay: true,
+    calendarId: 'birthdays',
+  });
+
+  test('nothing beats a deadline: not a longer own entry, nor a longer one of a calendar', () => {
+    const long = {
+      events: [own('Trip', 'Alps', '2027-05-10', '2027-05-16', photo)],
+      entries: [entry('Agenda', '2027-05-01', '2027-05-31', { allDay: true })],
+    };
+    const mine = on({ ...long, events: [...long.events, own('Deadline', 'Tax', '2027-05-12')] });
+    expect(dayEvent(mine['2027-05-12'])).toMatchObject({ title: 'Tax', color: '#d50000' });
+    expect(dayEvent(mine['2027-05-13'])).toMatchObject({ title: 'Alps' });
+    const university = on({ ...long, university: [exam] });
+    expect(dayEvent(university['2027-05-12'])).toMatchObject({ title: 'Zeugnis' });
+    // It breaks the band of the trip, in a month and in a week.
+    const week = overviewDates('week', '2027-05-12');
+    const bands = lifeBands(week, university);
+    expect(bands.map(band => [band.title, band.own, band.from, band.to])).toEqual([
+      ['Alps', true, 0, 1],
+      ['Zeugnis', false, 2, 2],
+      ['Alps', true, 3, 6],
+    ]);
+  });
+
+  test('everything beats a birthday: an own one, and one of a calendar', () => {
+    const plain = entry('Zoo', '2027-05-12', '2027-05-13', { allDay: true });
+    const birthday = own('Birthday', 'Bea', '2027-05-12', '2027-05-12', photo);
+    const info = { date: '2027-05-12', title: 'Zwischenzeit', kind: 'Info' as const };
+    const color = (extra: Partial<OverviewSources>) =>
+      dayEvent(on({ calendars, ...extra })['2027-05-12'])?.title;
+    expect(color({ events: [birthday] })).toBe('Bea');
+    expect(color({ entries: [theirs] })).toBe('Ada');
+    expect(color({ events: [birthday], entries: [plain] })).toBe('Zoo');
+    expect(color({ entries: [theirs, plain] })).toBe('Zoo');
+    expect(color({ events: [birthday], university: [info] })).toBe('Zwischenzeit');
+    expect(color({ entries: [theirs], university: [info] })).toBe('Zwischenzeit');
+    // Also a day off: it keeps its own colour. (6 May 2027 is Christi Himmelfahrt.)
+    expect(color({ entries: [theirs], holidays: new Set(['2027-05-12']) })).toBeUndefined();
+    const feiertag = on({ events: [own('Birthday', 'Bea', '2027-05-06')] })['2027-05-06'];
+    expect(feiertag.items).toHaveLength(1);
+    expect(dayEvent(feiertag)).toBeNull();
+    // A Feiertag on a weekend is no day off (1 May 2027 is a Saturday).
+    const saturday = on({ events: [own('Birthday', 'Bea', '2027-05-01')] })['2027-05-01'];
+    expect(dayEvent(saturday)).toMatchObject({ title: 'Bea' });
+    // A birthday's photo is no band over another entry of that day.
+    const days = on({ events: [birthday, own('Social', 'Zoo', '2027-05-12')] });
+    expect(lifeBands(['2027-05-12'], days)).toMatchObject([{ title: 'Zoo' }]);
+  });
+
+  test('between them, what is fixed to one day beats what goes on for many', () => {
+    const order = ['Deadline', 'Appointment', 'Event', 'Social', 'Trip', 'Holiday', 'Other'];
+    const ranks = [...order.map(kind => `life:${kind}`), 'life', 'calendar:home', 'life:Info'].map(
+      filter => colorRank({ filter })
+    );
+    expect(ranks).toEqual(ranks.map((_rank, index) => index));
+    expect(colorRank({ filter: FILTER_BIRTHDAYS })).toBe(ranks.length);
+    const days = on({
+      events: [
+        own('Holiday', 'Alps', '2027-05-10', '2027-05-16', photo),
+        own('Event', 'Concert', '2027-05-12'),
+      ],
+    });
+    expect(dayEvent(days['2027-05-12'])).toMatchObject({ title: 'Concert' });
+    expect(dayEvent(days['2027-05-11'])).toMatchObject({ title: 'Alps' });
+    // In a week both are to be read: the holiday stays one band, with its photo in one piece.
+    expect(lifeBands(overviewDates('week', '2027-05-12'), days)).toMatchObject([
+      { title: 'Alps', from: 0, to: 6 },
+    ]);
+  });
+
+  test('is the order of the day too: the deadline first, birthdays after what lasts all day', () => {
+    const days = on({
+      calendars,
+      events: [
+        own('Birthday', 'Bea', '2027-05-12'),
+        own('Birthday', 'Cleo', '2027-05-12'),
+        own('Social', 'Picnic', '2027-05-12'),
+      ],
+      entries: [theirs, entry('Dentist', at('2027-05-12', '09:00'), at('2027-05-12', '10:00'))],
+      university: [exam],
+      todos: [todo('Cake', '2027-05-12')],
+    });
+    expect(titles(days['2027-05-12'].items)).toEqual([
+      'Zeugnis',
+      'Picnic',
+      'Ada',
+      'Bea',
+      'Cleo',
+      'Dentist',
+      'Cake',
+    ]);
+  });
+
+  test('a deadline is named in the year, however many longer entries a month has', () => {
+    const days = on({
+      events: ['A', 'B', 'C', 'D'].map((title, index) =>
+        own('Trip', title, `2027-05-${10 + index * 4}`, `2027-05-${12 + index * 4}`)
+      ),
+      university: [exam],
+    });
+    const { shown } = pickKeyDates(monthKeyDates('2027-05-01', days), 4);
+    expect(titles(shown)).toContain('Zeugnis');
   });
 });
 

@@ -10,7 +10,8 @@ div.ovm
     ) {{ name }}
   div.ovm-body(ref="body")
     div.ovm-week(v-for="week in rows" :key="week.start")
-      //- An own entry is one band across its days in the week: its photo, or its colour.
+      //- An own entry is one band across its days in the week: its photo, or its colour. So is
+      //- a deadline.
       div.ovm-band(
         v-for="band in week.bands"
         :key="band.key"
@@ -167,7 +168,7 @@ export default {
           done: item.done,
           // The entry the day's band shows: it keeps its line (the band's name is drawn
           // there, across the days), so it comes first.
-          banded: Boolean(band && item.kind === 'life' && item.ref === band.ref),
+          banded: Boolean(band && item.ref === band.ref),
           // A todo that was done says so with its tick, not with a time.
           start: item.allDay || item.done ? '' : minutesToTime(item.startMinute),
         }))

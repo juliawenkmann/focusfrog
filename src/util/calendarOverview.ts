@@ -258,6 +258,47 @@ export const FILTER_TODOS = 'todos';
 export const FILTER_DAYS_OFF = 'daysOff';
 export const calendarFilter = (calendarId: string) => `calendar:${calendarId}`;
 
+/* Which colour a day takes when several things are on it */
+
+// From the strongest: nothing beats a deadline, and everything beats a birthday (a day off
+// too, see dayEvent). Between them, what is fixed to one day comes before what goes on for
+// many: a concert still shows in the middle of a holiday, whose other days keep its colour.
+// Then own entries that say little, the Mac's calendars, and what is only good to know.
+const ANY_CALENDAR = 'calendar';
+const COLOR_ORDER = [
+  ...['Deadline', 'Appointment', 'Event', 'Social', 'Trip', 'Holiday', 'Other'].map(
+    meaning => `${FILTER_LIFE}:${meaning}`
+  ),
+  FILTER_LIFE,
+  ANY_CALENDAR,
+  `${FILTER_LIFE}:Info`,
+  FILTER_BIRTHDAYS,
+];
+
+type Ranked = Pick<OverviewItem, 'filter' | 'birthday' | 'spanDays'>;
+
+// An own entry of that kind, or one of the university's.
+export const isDeadline = (item: Pick<OverviewItem, 'filter'>) => item.filter === COLOR_ORDER[0];
+
+// The place of an all-day entry in that order, from 0.
+export function colorRank(item: Pick<OverviewItem, 'filter'>): number {
+  const place = COLOR_ORDER.indexOf(
+    item.filter.startsWith('calendar:') ? ANY_CALENDAR : item.filter
+  );
+  return place < 0 ? COLOR_ORDER.indexOf(ANY_CALENDAR) : place;
+}
+
+// The strongest colour first; of the same kind, the longer entry.
+export const byColor = (a: Ranked, b: Ranked) =>
+  colorRank(a) - colorRank(b) || b.spanDays - a.spanDays;
+
+// The same for the bands of a month and a week, where the other entries keep a line of their
+// own: a long entry (and its photo) is broken by a deadline only.
+export function byBand(a: Ranked, b: Ranked): number {
+  const place = (item: Ranked) => (isDeadline(item) ? 0 : item.birthday ? 2 : 1);
+  return place(a) - place(b) || b.spanDays - a.spanDays || colorRank(a) - colorRank(b);
+}
+
 /* The Mac's calendars: birthdays, and calendars that stay off this page */
 
 export const BIRTHDAY_COLOR = '#8e24aa';
@@ -473,14 +514,16 @@ export function carryBirthdaysHidden(hidden: string[], calendars: CalendarInfo[]
 
 const range = (start: number, end: number) => `${minutesToTime(start)}–${minutesToTime(end)}`;
 
-// Own entries first, then the other all-day ones, then by time; a todo that is only due that
-// day comes last.
+// What lasts all day first, in the order of the colours (deadlines first, birthdays last),
+// then by time; a todo that is only due that day comes last.
 function byTime(a: OverviewItem, b: OverviewItem): number {
-  const place = (item: OverviewItem) =>
-    item.kind === 'life' ? -1 : !item.allDay ? 1 : item.kind === 'todo' ? 2 : 0;
+  const place = (item: OverviewItem) => (!item.allDay ? 1 : item.kind === 'todo' ? 2 : 0);
   if (place(a) !== place(b)) return place(a) - place(b);
   return (
-    a.startMinute - b.startMinute || a.endMinute - b.endMinute || a.title.localeCompare(b.title)
+    (place(a) === 0 ? colorRank(a) - colorRank(b) : 0) ||
+    a.startMinute - b.startMinute ||
+    a.endMinute - b.endMinute ||
+    a.title.localeCompare(b.title)
   );
 }
 
@@ -686,17 +729,16 @@ export function todosLabel(items: OverviewItem[]): string {
 const isAllDayEntry = (item: OverviewItem) =>
   item.kind === 'life' || (item.kind === 'calendar' && item.allDay);
 
-// What gives a day its colour in the year: an own entry before the Mac's calendars, and of
-// those the longest (a trip matters more than a birthday on one of its days).
+// A holiday, or a Feiertag on a workday (one on a weekend changes nothing).
+export const isDayOff = (of: OverviewDay) =>
+  of.holiday || (Boolean(of.feiertag) && day(of.date).isoWeekday() <= 5);
+
+// What gives a day its colour in the year: the first by COLOR_ORDER. null for a day without
+// all-day entries, and for a day off with only birthdays, which keeps the colour of a day off.
 export function dayEvent(of: OverviewDay | undefined): OverviewItem | null {
-  const events = (of ? of.items : []).filter(isAllDayEntry);
-  if (events.length === 0) return null;
-  // An info comes last: it has no claim on a day that has something of its own.
-  const weight = (item: OverviewItem) =>
-    item.filter === `${FILTER_LIFE}:Info` && item.kind === 'calendar'
-      ? 0
-      : (item.kind === 'life' && !item.birthday ? 100000 : 0) + item.spanDays;
-  return events.reduce((best, item) => (weight(item) > weight(best) ? item : best));
+  const [first] = (of ? of.items : []).filter(isAllDayEntry).sort(byColor);
+  if (!of || !first) return null;
+  return first.birthday && isDayOff(of) ? null : first;
 }
 
 export interface KeyDate {
@@ -711,15 +753,18 @@ export interface KeyDate {
   color: string;
   // An own entry's photo, '' otherwise.
   photoId: string;
-  // A deadline: never among those left out.
+  // A deadline: the last to be left out.
   deadline?: boolean;
 }
 
-// An own entry drawn as one band across the days it has in a row of days (a week).
+// An own entry drawn as one band across the days it has in a row of days (a week). A deadline
+// of the university has one too.
 export interface LifeBand {
   key: string;
   // The entry's id.
   ref: string;
+  // One of the owner's entries, which can be opened.
+  own: boolean;
   title: string;
   color: string;
   photoId: string;
@@ -728,26 +773,28 @@ export interface LifeBand {
   to: number;
 }
 
-// The bands of a row of days. A day has one band: where own entries overlap, the longer one
+// The bands of a row of days. A day has one band: where entries overlap, the first by byBand
 // (the others stay in the day's list).
 export function lifeBands(dates: string[], days: Record<string, OverviewDay>): LifeBand[] {
   const bands: LifeBand[] = [];
   dates.forEach((date, index) => {
     // A birthday is a line on its day; it is a band only for its photo.
-    const own = (days[date] ? days[date].items : []).filter(
-      item => item.kind === 'life' && (!item.birthday || item.photoId)
-    );
-    if (own.length === 0) return;
-    const longest = own.reduce((best, item) => (item.spanDays > best.spanDays ? item : best));
+    const [first] = (days[date] ? days[date].items : [])
+      .filter(
+        item => isDeadline(item) || (item.kind === 'life' && (!item.birthday || item.photoId))
+      )
+      .sort(byBand);
+    if (!first) return;
     const last = bands[bands.length - 1];
-    if (last && last.ref === longest.ref && last.to === index - 1) last.to = index;
+    if (last && last.ref === first.ref && last.to === index - 1) last.to = index;
     else {
       bands.push({
-        key: `${longest.ref}@${date}`,
-        ref: longest.ref,
-        title: longest.title,
-        color: longest.color,
-        photoId: longest.photoId,
+        key: `${first.ref}@${date}`,
+        ref: first.ref,
+        own: first.kind === 'life',
+        title: first.title,
+        color: first.color,
+        photoId: first.photoId,
         from: index,
         to: index,
       });
@@ -796,7 +843,7 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
           kind: item.kind === 'life' && !item.birthday ? 'life' : 'event',
           color: item.color,
           photoId: item.photoId,
-          ...(item.filter === `${FILTER_LIFE}:Deadline` ? { deadline: true } : null),
+          ...(isDeadline(item) ? { deadline: true } : null),
         });
       }
     });
@@ -838,21 +885,22 @@ export function monthKeyDates(first: string, days: Record<string, OverviewDay>):
   );
 }
 
-// The dates a month names when it has more than there is room for: own entries and holidays
-// first, then
-// what lasts longest (a trip), then Feiertage, then single days. They are named in the
-// order of the calendar; `more` is how many were left out.
+// The dates a month names when it has more than there is room for: deadlines first, then own
+// entries and holidays, then what lasts longest (a trip), then Feiertage, then single days.
+// They are named in the order of the calendar; `more` is how many were left out.
 export function pickKeyDates(dates: KeyDate[], room: number): { shown: KeyDate[]; more: number } {
   if (dates.length <= room) return { shown: dates, more: 0 };
   const lasts = (date: KeyDate) => day(date.to).diff(day(date.from), 'days') + 1;
   const rank = (date: KeyDate) =>
-    date.kind === 'life' || date.kind === 'holiday' || date.deadline
+    date.deadline
       ? 0
-      : lasts(date) > 1
+      : date.kind === 'life' || date.kind === 'holiday'
       ? 1
-      : date.kind === 'feiertag'
+      : lasts(date) > 1
       ? 2
-      : 3;
+      : date.kind === 'feiertag'
+      ? 3
+      : 4;
   const picked = new Set(
     dates
       .map((date, index) => ({ date, index }))

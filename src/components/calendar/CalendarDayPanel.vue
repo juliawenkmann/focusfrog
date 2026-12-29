@@ -99,6 +99,7 @@ import 'vue-awesome/icons/tasks';
 import moment from 'moment';
 import type { PropType } from 'vue';
 import {
+  byBand,
   durationLabel,
   OverviewDay,
   OverviewItem,
@@ -159,8 +160,8 @@ export default {
       return (
         this.day.items
           .filter(item => item.kind === 'life')
-          // The longest first, as in the calendar, where it is the day's band.
-          .sort((a, b) => b.spanDays - a.spanDays)
+          // The one that is the day's band in the calendar first.
+          .sort(byBand)
           .map(item => {
             const event = (this.events as LifeEvent[]).find(each => each.id === item.ref);
             return {

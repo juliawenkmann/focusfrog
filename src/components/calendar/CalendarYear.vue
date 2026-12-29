@@ -84,6 +84,8 @@ import {
   dayEvent,
   durationLabel,
   heatLevel,
+  isDayOff,
+  isDeadline,
   KeyDate,
   keyDateDays,
   monthKeyDates,
@@ -202,7 +204,7 @@ export default {
       const minutes = events ? 0 : worked;
       const event = events ? dayEvent(day) : null;
       const weekend = value.isoWeekday() >= 6;
-      const off = Boolean(day && (day.holiday || (day.feiertag && !weekend)));
+      const off = Boolean(day && isDayOff(day));
       // Only what is still to do gets a dot; what was done shows in the month and the week.
       const todos = day ? day.items.filter(item => item.kind === 'todo' && !item.done).length : 0;
       const done = day ? day.items.filter(item => item.done).length : 0;
@@ -238,7 +240,7 @@ export default {
           events ? 'ovy-heat-events-0' : `ovy-heat-${this.shade}-${heatLevel(minutes)}`,
           {
             'ovy-day--event': Boolean(event),
-            'ovy-day--life': Boolean(event && event.kind === 'life'),
+            'ovy-day--life': Boolean(event && (event.kind === 'life' || isDeadline(event))),
             'ovy-day--today': isToday,
             'ovy-day--selected': date === this.selected,
             'ovy-day--off': off,
@@ -515,7 +517,8 @@ export default {
   font-weight: 800;
 }
 
-// An own entry: fuller than the calendars' entries, so the year shows it first.
+// An own entry, and every deadline: fuller than the calendars' entries, so the year shows it
+// first.
 .ovy-day.ovy-day--life {
   --heat: color-mix(in srgb, var(--event-color) 70%, var(--ov-tint-base));
 }
